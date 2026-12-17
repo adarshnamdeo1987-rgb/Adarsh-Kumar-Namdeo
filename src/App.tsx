@@ -449,6 +449,40 @@ function MainApplication() {
     }
   }, [darkMode]);
 
+  // Load non-sensitive public portal branding & APK download URL before sign-in
+  useEffect(() => {
+    let active = true;
+    getDoc(doc(db, 'settings', 'public_portal'))
+      .then((snap) => {
+        if (!active || !snap.exists()) return;
+        const pub = snap.data() as Partial<SystemSettings>;
+        setSettings((prev) => ({
+          ...prev,
+          ...(typeof pub.companyName === 'string' && pub.companyName
+            ? { companyName: pub.companyName }
+            : {}),
+          ...(typeof pub.webLogoUrl === 'string' && pub.webLogoUrl
+            ? { webLogoUrl: pub.webLogoUrl }
+            : {}),
+          ...(typeof pub.mobileLogoUrl === 'string' && pub.mobileLogoUrl
+            ? { mobileLogoUrl: pub.mobileLogoUrl }
+            : {}),
+          ...(typeof pub.appDownloadUrl === 'string'
+            ? { appDownloadUrl: pub.appDownloadUrl }
+            : {}),
+          ...(typeof pub.apkDownloadUrl === 'string'
+            ? { apkDownloadUrl: pub.apkDownloadUrl }
+            : {}),
+        }));
+      })
+      .catch(() => {
+        // Ignore if public_portal doc is not yet initialized
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Auth Listener & Profile Bootstrap
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, async (user) => {
@@ -558,6 +592,25 @@ function MainApplication() {
           if (!settingsSnap.exists()) {
             await setDoc(doc(db, 'settings', 'branding'), {
               ...DEFAULT_SETTINGS,
+              updatedByUid: uid,
+              updatedAt: serverTimestamp(),
+            });
+          }
+          const pubPortalSnap = await getDoc(
+            doc(db, 'settings', 'public_portal')
+          );
+          if (!pubPortalSnap.exists()) {
+            const baseSettings = settingsSnap.exists()
+              ? (settingsSnap.data() as Partial<SystemSettings>)
+              : DEFAULT_SETTINGS;
+            await setDoc(doc(db, 'settings', 'public_portal'), {
+              key: 'public_portal',
+              companyName: baseSettings.companyName || DEFAULT_SETTINGS.companyName,
+              webLogoUrl: baseSettings.webLogoUrl || DEFAULT_SETTINGS.webLogoUrl,
+              mobileLogoUrl:
+                baseSettings.mobileLogoUrl || DEFAULT_SETTINGS.mobileLogoUrl,
+              appDownloadUrl: baseSettings.appDownloadUrl || '',
+              apkDownloadUrl: baseSettings.apkDownloadUrl || '',
               updatedByUid: uid,
               updatedAt: serverTimestamp(),
             });
@@ -2250,6 +2303,16 @@ function MainApplication() {
         ...cleaned,
         updatedAt: serverTimestamp(),
       });
+      await setDoc(doc(db, 'settings', 'public_portal'), {
+        key: 'public_portal',
+        companyName: cleaned.companyName,
+        webLogoUrl: cleaned.webLogoUrl,
+        mobileLogoUrl: cleaned.mobileLogoUrl,
+        appDownloadUrl: cleaned.appDownloadUrl || '',
+        apkDownloadUrl: cleaned.apkDownloadUrl || '',
+        updatedByUid: actorUid,
+        updatedAt: serverTimestamp(),
+      });
       setSettings(cleaned);
       showToast(toastMessage);
     } catch (err) {
@@ -2714,7 +2777,10 @@ function MainApplication() {
 
           <div className="flex items-center gap-2 shrink-0">
             <div className="hidden sm:block">
-              <PWAInstallButton apkDownloadUrl={settings.apkDownloadUrl} />
+              <PWAInstallButton
+                apkDownloadUrl={settings.apkDownloadUrl}
+                appDownloadUrl={settings.appDownloadUrl}
+              />
             </div>
 
             {/* Notification Center Trigger */}
@@ -3765,7 +3831,10 @@ function MainApplication() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <PWAInstallButton apkDownloadUrl={settings.apkDownloadUrl} />
+              <PWAInstallButton
+                apkDownloadUrl={settings.apkDownloadUrl}
+                appDownloadUrl={settings.appDownloadUrl}
+              />
               <button
                 type="button"
                 onClick={() => setDarkMode((d) => !d)}

@@ -54,6 +54,7 @@ import {
   resolveDirectApkLink,
 } from '../utils/helpers';
 import { CameraCaptureModal } from '../components/CameraCaptureModal';
+import { AndroidApkInstallModal } from '../components/PWABanner';
 
 interface DashboardModuleProps {
   currentUser: UserAccount;
@@ -149,6 +150,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   const [copiedApkLink, setCopiedApkLink] = useState(false);
   const [copiedAdminLink, setCopiedAdminLink] = useState(false);
   const [qrScanError, setQrScanError] = useState('');
+  const [showApkGuideModal, setShowApkGuideModal] = useState(false);
 
   const resolvedLogo = logoUrl || COMPANY_DEFAULT.defaultLogo;
   const resolvedAppInstallUrl = useMemo(
@@ -481,18 +483,27 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                   <Smartphone className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                   Direct APK Download Link
                 </span>
-                <a
-                  href={apkLinks.effectiveUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  {...(apkLinks.isDirectBinaryUrl
-                    ? { download: 'SECURISE-SERVICES.apk' }
-                    : {})}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
-                >
-                  Download APK
-                  <Download className="w-3 h-3" />
-                </a>
+                {apkLinks.isDirectBinaryUrl ? (
+                  <a
+                    href={apkLinks.directFileUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    download="SECURISE-SERVICES.apk"
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
+                  >
+                    Download APK
+                    <Download className="w-3 h-3" />
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowApkGuideModal(true)}
+                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
+                  >
+                    Download APK
+                    <Download className="w-3 h-3" />
+                  </button>
+                )}
               </div>
               <div className="flex gap-1.5">
                 <input
@@ -1312,6 +1323,16 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
               setQrScanError('Scanned QR does not contain a valid app URL.');
             }
           }}
+        />
+      )}
+
+      {showApkGuideModal && (
+        <AndroidApkInstallModal
+          apkDownloadUrl={apkDownloadUrl}
+          appDownloadUrl={appDownloadUrl}
+          companyName={companyName}
+          logoUrl={resolvedLogo}
+          onClose={() => setShowApkGuideModal(false)}
         />
       )}
     </div>

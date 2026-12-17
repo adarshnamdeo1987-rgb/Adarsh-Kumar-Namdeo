@@ -51,6 +51,7 @@ import {
   resolveDirectApkLink,
 } from '../utils/helpers';
 import { CameraCaptureModal } from './CameraCaptureModal';
+import { AndroidApkInstallModal } from './PWABanner';
 
 export interface MobileHomeDashboardProps {
   currentUser: UserAccount;
@@ -603,6 +604,7 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
   const [copiedAdminLink, setCopiedAdminLink] = useState(false);
   const [qrScanError, setQrScanError] = useState('');
   const [lastSyncedAt, setLastSyncedAt] = useState<string>('');
+  const [showApkGuideModal, setShowApkGuideModal] = useState(false);
 
   const resolvedInstallUrl = useMemo(
     () => getAppInstallUrl(appDownloadUrl),
@@ -1748,18 +1750,27 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
                     <Smartphone className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                     Direct APK Download Link
                   </span>
-                  <a
-                    href={apkLinks.effectiveUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    {...(apkLinks.isDirectBinaryUrl
-                      ? { download: 'SECURISE-SERVICES.apk' }
-                      : {})}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
-                  >
-                    Download APK
-                    <Download className="w-3 h-3" />
-                  </a>
+                  {apkLinks.isDirectBinaryUrl ? (
+                    <a
+                      href={apkLinks.directFileUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      download="SECURISE-SERVICES.apk"
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
+                    >
+                      Download APK
+                      <Download className="w-3 h-3" />
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setShowApkGuideModal(true)}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 hover:underline"
+                    >
+                      Download APK
+                      <Download className="w-3 h-3" />
+                    </button>
+                  )}
                 </div>
                 <input
                   type="text"
@@ -1788,18 +1799,27 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
                     <Copy className="w-3.5 h-3.5" />
                     {copiedApkLink ? 'Copied!' : 'Copy APK Link'}
                   </button>
-                  <a
-                    href={apkLinks.effectiveUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    {...(apkLinks.isDirectBinaryUrl
-                      ? { download: 'SECURISE-SERVICES.apk' }
-                      : {})}
-                    className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Download APK
-                  </a>
+                  {apkLinks.isDirectBinaryUrl ? (
+                    <a
+                      href={apkLinks.directFileUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      download="SECURISE-SERVICES.apk"
+                      className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download APK
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setShowApkGuideModal(true)}
+                      className="min-h-[40px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download APK
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -1901,6 +1921,16 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
               setQrScanError('Scanned QR does not contain a valid app URL.');
             }
           }}
+        />
+      )}
+
+      {showApkGuideModal && (
+        <AndroidApkInstallModal
+          apkDownloadUrl={apkDownloadUrl}
+          appDownloadUrl={appDownloadUrl}
+          companyName={companyName}
+          logoUrl={logoUrl}
+          onClose={() => setShowApkGuideModal(false)}
         />
       )}
     </div>

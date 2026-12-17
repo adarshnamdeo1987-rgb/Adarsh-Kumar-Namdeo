@@ -46,6 +46,7 @@ import {
 } from '../utils/helpers';
 import { CameraCaptureModal } from '../components/CameraCaptureModal';
 import { SignaturePad } from '../components/SignaturePad';
+import { AndroidApkInstallModal } from '../components/PWABanner';
 
 interface WorkforceModuleProps {
   currentUser: UserAccount;
@@ -133,6 +134,7 @@ export const WorkforceModule: React.FC<WorkforceModuleProps> = ({
   const [showNewEmpQrModal, setShowNewEmpQrModal] = useState(false);
   const [newEmpQrDataUrl, setNewEmpQrDataUrl] = useState('');
   const [copiedApkLink, setCopiedApkLink] = useState(false);
+  const [showApkGuideModal, setShowApkGuideModal] = useState(false);
 
   const resolvedInstallUrl = useMemo(
     () => getAppInstallUrl(appDownloadUrl),
@@ -643,17 +645,25 @@ export const WorkforceModule: React.FC<WorkforceModuleProps> = ({
                 <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-3 space-y-2">
                   <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-200">
                     <span>Direct APK Download Link</span>
-                    <a
-                      href={apkLinks.effectiveUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      {...(apkLinks.isDirectBinaryUrl
-                        ? { download: 'SECURISE-SERVICES.apk' }
-                        : {})}
-                      className="text-emerald-600 dark:text-emerald-400 hover:underline"
-                    >
-                      Download APK
-                    </a>
+                    {apkLinks.isDirectBinaryUrl ? (
+                      <a
+                        href={apkLinks.directFileUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        download="SECURISE-SERVICES.apk"
+                        className="text-emerald-600 dark:text-emerald-400 hover:underline"
+                      >
+                        Download APK
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setShowApkGuideModal(true)}
+                        className="text-emerald-600 dark:text-emerald-400 hover:underline"
+                      >
+                        Download APK
+                      </button>
+                    )}
                   </div>
                   <div className="flex gap-1.5">
                     <input
@@ -2122,6 +2132,16 @@ export const WorkforceModule: React.FC<WorkforceModuleProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {showApkGuideModal && (
+        <AndroidApkInstallModal
+          apkDownloadUrl={apkDownloadUrl}
+          appDownloadUrl={appDownloadUrl}
+          companyName={companyName}
+          logoUrl={logoUrl}
+          onClose={() => setShowApkGuideModal(false)}
+        />
       )}
     </div>
   );

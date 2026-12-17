@@ -59,6 +59,7 @@ import {
   SelectedGooglePlace,
 } from '../components/BranchGoogleMap';
 import { CameraCaptureModal } from '../components/CameraCaptureModal';
+import { AndroidApkInstallModal } from '../components/PWABanner';
 
 interface AdminAndSettingsModuleProps {
   currentUser: UserAccount;
@@ -243,6 +244,7 @@ export const AdminAndSettingsModule: React.FC<AdminAndSettingsModuleProps> = ({
   const [apkSaveStatus, setApkSaveStatus] = useState('');
   const [showQrScanTest, setShowQrScanTest] = useState(false);
   const [qrScanStatus, setQrScanStatus] = useState('');
+  const [showApkGuideModal, setShowApkGuideModal] = useState(false);
 
   const resolvedInstallUrl = useMemo(
     () => getAppInstallUrl(appUrlInput || settings.appDownloadUrl),
@@ -2191,18 +2193,27 @@ export const AdminAndSettingsModule: React.FC<AdminAndSettingsModuleProps> = ({
                   className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-[11px] font-mono text-slate-700 dark:text-slate-200"
                 />
                 <div className="flex flex-wrap gap-2">
-                  <a
-                    href={apkLinks.effectiveUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    {...(apkLinks.isDirectBinaryUrl
-                      ? { download: 'SECURISE-SERVICES.apk' }
-                      : {})}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Download APK
-                  </a>
+                  {apkLinks.isDirectBinaryUrl ? (
+                    <a
+                      href={apkLinks.directFileUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      download="SECURISE-SERVICES.apk"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download APK
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setShowApkGuideModal(true)}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download APK
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={async () => {
@@ -2651,6 +2662,16 @@ export const AdminAndSettingsModule: React.FC<AdminAndSettingsModuleProps> = ({
               setQrScanStatus(`Scanned QR payload: ${raw}`);
             }
           }}
+        />
+      )}
+
+      {showApkGuideModal && (
+        <AndroidApkInstallModal
+          apkDownloadUrl={apkUrlInput || settings.apkDownloadUrl}
+          appDownloadUrl={appUrlInput || settings.appDownloadUrl}
+          companyName={settings.companyName}
+          logoUrl={settings.mobileLogoUrl || settings.webLogoUrl}
+          onClose={() => setShowApkGuideModal(false)}
         />
       )}
     </div>

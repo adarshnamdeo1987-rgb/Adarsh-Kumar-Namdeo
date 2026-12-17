@@ -1,12 +1,194 @@
 import React, { useState } from 'react';
-import { Download, Smartphone, WifiOff, RefreshCw } from 'lucide-react';
+import {
+  CheckCircle2,
+  Copy,
+  Download,
+  ExternalLink,
+  RefreshCw,
+  Smartphone,
+  WifiOff,
+  X,
+} from 'lucide-react';
+import {
+  COMPANY_DEFAULT,
+  normalizeDirectApkUrl,
+  resolveAppBaseUrl,
+} from '../utils/helpers';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
 
-import { normalizeDirectApkUrl } from '../utils/helpers';
+export const AndroidApkInstallModal: React.FC<{
+  apkDownloadUrl?: string;
+  appDownloadUrl?: string;
+  companyName?: string;
+  logoUrl?: string;
+  onClose: () => void;
+}> = ({
+  apkDownloadUrl,
+  appDownloadUrl,
+  companyName = COMPANY_DEFAULT.name,
+  logoUrl = COMPANY_DEFAULT.defaultLogo,
+  onClose,
+}) => {
+  const { isInstallable, isIOS, install } = usePWAInstall();
+  const [copiedPortal, setCopiedPortal] = useState(false);
+  const normalizedApkUrl = normalizeDirectApkUrl(apkDownloadUrl);
+  const portalUrl = resolveAppBaseUrl(appDownloadUrl);
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4">
+      <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-4 max-h-[90vh] overflow-y-auto">
+        <div className="flex items-start justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <img
+              src={logoUrl || COMPANY_DEFAULT.defaultLogo}
+              alt={companyName}
+              className="w-11 h-11 rounded-xl object-contain bg-white border border-slate-200 p-1 shrink-0"
+            />
+            <div>
+              <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                {companyName} Android App & APK
+              </h3>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Employee Mobile Login Installation
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close installer guide"
+            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Option 1: Hosted .apk binary if available, or Instant PWA App Install */}
+        {normalizedApkUrl ? (
+          <div className="rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/40 p-4 space-y-2.5">
+            <div className="flex items-center gap-2 text-xs font-bold text-emerald-900 dark:text-emerald-200">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              Direct Android APK Package Ready
+            </div>
+            <p className="text-xs text-emerald-800 dark:text-emerald-300 leading-relaxed">
+              Tap below to download the Android <code>.apk</code> file for employee login, then open it on your Android phone to install.
+            </p>
+            <a
+              href={normalizedApkUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              download="SECURISE-SERVICES.apk"
+              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700"
+            >
+              <Download className="w-4 h-4" />
+              Download Android APK File
+            </a>
+          </div>
+        ) : (
+          <div className="rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/70 dark:bg-blue-950/40 p-4 space-y-2.5">
+            <div className="flex items-center gap-2 text-xs font-bold text-blue-900 dark:text-blue-200">
+              <Smartphone className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              Install on Android Today (No APK File Needed)
+            </div>
+            {isInstallable ? (
+              <>
+                <p className="text-xs text-blue-800 dark:text-blue-300 leading-relaxed">
+                  Install <strong>{companyName}</strong> directly onto your Android phone home screen right now—works full-screen with GPS, camera, and employee login.
+                </p>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await install();
+                    onClose();
+                  }}
+                  className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 py-2.5 text-xs font-semibold text-white hover:bg-blue-700"
+                >
+                  <Download className="w-4 h-4" />
+                  Install Mobile App Now
+                </button>
+              </>
+            ) : isIOS ? (
+              <p className="text-xs text-blue-800 dark:text-blue-300 leading-relaxed">
+                Open this portal in <strong>Safari</strong>, tap the <strong>Share</strong> icon, and tap <strong>Add to Home Screen</strong> to install for employee login.
+              </p>
+            ) : (
+              <ol className="text-xs text-blue-900 dark:text-blue-200 space-y-1.5 list-decimal list-inside leading-relaxed">
+                <li>
+                  Open the portal link below in <strong>Google Chrome</strong> on the employee&apos;s Android phone.
+                </li>
+                <li>
+                  Tap the Chrome <strong>⋮ menu</strong> (top-right) and choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.
+                </li>
+                <li>
+                  Open the <strong>SECURISE</strong> app icon from the phone home screen and log in with <strong>Employee Joining ID</strong> or <strong>Google SSO</strong>.
+                </li>
+              </ol>
+            )}
+          </div>
+        )}
+
+        {/* Option 2: How Admin adds a standalone .apk file URL */}
+        {!normalizedApkUrl && (
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-2.5">
+            <p className="text-xs font-semibold text-slate-900 dark:text-white">
+              Want a standalone <code>.apk</code> file download instead?
+            </p>
+            <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+              This web workspace cannot compile Android <code>.apk</code> binaries directly. To enable 1-click <code>.apk</code> downloads for employees:
+            </p>
+            <ol className="text-[11px] text-slate-600 dark:text-slate-300 space-y-1 list-decimal list-inside">
+              <li>Copy your portal URL below and package a free Android APK at <strong>PWABuilder.com</strong>.</li>
+              <li>Upload the generated <code>.apk</code> file to GitHub Releases or Google Drive.</li>
+              <li>Paste that link in <strong>Admin Panel → Hosted Android APK File URL</strong>.</li>
+            </ol>
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(portalUrl);
+                    setCopiedPortal(true);
+                    setTimeout(() => setCopiedPortal(false), 2500);
+                  } catch {
+                    // Ignore
+                  }
+                }}
+                className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-[11px] font-medium text-slate-700 dark:text-slate-200"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                {copiedPortal ? 'Portal URL Copied!' : 'Copy Portal URL'}
+              </button>
+              <a
+                href={`https://www.pwabuilder.com/reportcard?site=${encodeURIComponent(
+                  portalUrl
+                )}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex-1 min-h-[38px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 dark:bg-slate-800 px-3 py-1.5 text-[11px] font-semibold text-white"
+              >
+                Open PWABuilder
+                <ExternalLink className="w-3.5 h-3.5" />
+              </a>
+            </div>
+          </div>
+        )}
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+        >
+          Continue to Employee Login
+        </button>
+      </div>
+    </div>
+  );
+};
 
 export const PWAInstallButton: React.FC<{
   apkDownloadUrl?: string;
-}> = ({ apkDownloadUrl }) => {
+  appDownloadUrl?: string;
+}> = ({ apkDownloadUrl, appDownloadUrl }) => {
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [showIOSGuide, setShowIOSGuide] = useState(false);
   const [showInstallModal, setShowInstallModal] = useState(() => {
@@ -14,8 +196,6 @@ export const PWAInstallButton: React.FC<{
     const sp = new URLSearchParams(window.location.search);
     return sp.get('install') === '1' || sp.get('apk') === '1';
   });
-
-  const normalizedApkUrl = normalizeDirectApkUrl(apkDownloadUrl);
 
   const dismissInstallModal = () => {
     setShowInstallModal(false);
@@ -90,80 +270,11 @@ export const PWAInstallButton: React.FC<{
       )}
 
       {showInstallModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4">
-          <div className="w-full max-w-sm rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-4">
-            <div className="flex items-center gap-3">
-              <img
-                src="/assets/aistudio/logo_697556f7.png"
-                alt="SECURISE SERVICES"
-                className="w-12 h-12 rounded-xl object-contain bg-white border border-slate-200 p-1 shrink-0"
-              />
-              <div>
-                <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                  Install SECURISE Mobile App
-                </h3>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Android APK & Direct App Installer
-                </p>
-              </div>
-            </div>
-
-            <div className="text-xs text-slate-600 dark:text-slate-300 space-y-2 leading-relaxed">
-              {normalizedApkUrl ? (
-                <p>
-                  Tap <strong>Download Android APK</strong> below to download the Android application package directly, or install immediately to your home screen.
-                </p>
-              ) : isInstallable ? (
-                <p>
-                  Tap the button below to install <strong>SECURISE SERVICES</strong> directly onto your Android / mobile home screen.
-                </p>
-              ) : isIOS ? (
-                <p>
-                  In Safari, tap the <strong>Share</strong> icon and choose <strong>Add to Home Screen</strong> to install the app.
-                </p>
-              ) : (
-                <p>
-                  Open your mobile browser menu (⋮ in Chrome) and tap <strong>Install App</strong> or <strong>Add to Home Screen</strong> to install directly on Android.
-                </p>
-              )}
-            </div>
-
-            <div className="flex flex-col gap-2">
-              {normalizedApkUrl && (
-                <a
-                  href={normalizedApkUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  download="SECURISE-SERVICES.apk"
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700"
-                >
-                  <Download className="w-4 h-4" />
-                  Download Android APK File
-                </a>
-              )}
-              {isInstallable && (
-                <button
-                  type="button"
-                  onClick={async () => {
-                    await install();
-                    dismissInstallModal();
-                  }}
-                  className="w-full inline-flex items-center justify-center gap-2 rounded-xl bg-blue-600 py-2.5 text-xs font-semibold text-white hover:bg-blue-700"
-                >
-                  <Download className="w-4 h-4" />
-                  Install Mobile App Now
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={dismissInstallModal}
-                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 py-2.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                Continue to Sign In
-              </button>
-            </div>
-          </div>
-        </div>
+        <AndroidApkInstallModal
+          apkDownloadUrl={apkDownloadUrl}
+          appDownloadUrl={appDownloadUrl}
+          onClose={dismissInstallModal}
+        />
       )}
     </>
   );

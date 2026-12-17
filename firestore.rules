@@ -646,12 +646,14 @@ service cloud.firestore {
 
     // 4. Settings (Logos, Designations, Departments, Shift Templates, Checklists, Compliance, Safety Protocols)
     match /settings/{settingId} {
-      allow get: if isValidId(settingId) && isActiveMember();
+      allow get: if isValidId(settingId) && (settingId == 'public_portal' || isActiveMember());
       allow list: if isAdmin() || isManager() || (isActiveMember() && existing().key == 'branding');
       allow create: if isValidId(settingId) && isVerified() && isValidSystemSettings(incoming()) &&
+        (settingId != 'public_portal' || (!('adminPasswordHash' in incoming()) && !('adminLoginId' in incoming()))) &&
         incoming().updatedAt == request.time &&
         isAdmin() && incoming().updatedByUid == request.auth.uid;
       allow update: if isValidId(settingId) && isVerified() && isValidSystemSettings(incoming()) &&
+        (settingId != 'public_portal' || (!('adminPasswordHash' in incoming()) && !('adminLoginId' in incoming()))) &&
         (isAdmin() || !('key' in existing()) || incoming().key == existing().key) &&
         incoming().updatedAt == request.time &&
         incoming().updatedByUid == request.auth.uid && (
