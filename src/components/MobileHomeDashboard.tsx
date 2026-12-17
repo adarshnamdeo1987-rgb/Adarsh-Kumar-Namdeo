@@ -30,12 +30,15 @@ import {
   Power,
   UserCheck,
   LogIn,
+  Briefcase,
+  FileDown,
 } from 'lucide-react';
 import {
   ActiveTab,
   AttendanceRecord,
   Branch,
   CommMessage,
+  CrmLead,
   GatePass,
   LeaveRequest,
   LoanRequest,
@@ -49,7 +52,12 @@ import {
   COMPANY_DEFAULT,
   buildEmployeeSmsDispatchUrl,
   buildEmployeeWhatsAppDispatchUrl,
+  exportAllSiteVisitsPdf,
+  exportAttendancePdf,
+  exportCrmLeadsPdf,
+  exportGatePassReportPdf,
   exportNewEmployeeAppQrPdf,
+  exportPatrolLogsPdf,
   formatDurationHMS,
   formatMinutesAsHm,
   generateJoiningCredentials,
@@ -62,6 +70,7 @@ import {
 import { CameraCaptureModal } from './CameraCaptureModal';
 import { AndroidApkInstallModal } from './PWABanner';
 import { OnboardedEmployeeDetailsModal } from './OnboardedEmployeeDetailsModal';
+import { ReportsExportModal } from './ReportsExportModal';
 
 export interface MobileHomeDashboardProps {
   currentUser: UserAccount;
@@ -74,6 +83,7 @@ export interface MobileHomeDashboardProps {
   loans: LoanRequest[];
   leaves: LeaveRequest[];
   siteVisits: SiteVisit[];
+  leads: CrmLead[];
   messages: CommMessage[];
   queuedCount: number;
   online: boolean;
@@ -581,6 +591,7 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
   loans,
   leaves,
   siteVisits,
+  leads,
   messages,
   queuedCount,
   online,
@@ -611,6 +622,7 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [showApprovalsSheet, setShowApprovalsSheet] = useState(false);
   const [showReportsSheet, setShowReportsSheet] = useState(false);
+  const [showFullReportsModal, setShowFullReportsModal] = useState(false);
   const [showAppQrSheet, setShowAppQrSheet] = useState(false);
   const [showQrScanner, setShowQrScanner] = useState(false);
   const [appQrDataUrl, setAppQrDataUrl] = useState('');
@@ -1801,11 +1813,11 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
       {/* BOTTOM SHEET 2: Reports & Analytics Hub */}
       {showReportsSheet && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end">
-          <div className="w-full rounded-t-3xl bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 p-5 space-y-3 shadow-2xl">
-            <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto" />
-            <div className="flex items-center justify-between">
+          <div className="w-full max-h-[85vh] flex flex-col rounded-t-3xl bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 p-5 space-y-3 shadow-2xl">
+            <div className="w-10 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto shrink-0" />
+            <div className="flex items-center justify-between shrink-0">
               <span className="text-sm font-bold text-slate-900 dark:text-white">
-                Reports & Exports Hub
+                Reports &amp; PDF Download Hub
               </span>
               <button
                 type="button"
@@ -1816,28 +1828,233 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
                 <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="space-y-2">
-              <button
-                type="button"
-                onClick={() => {
-                  setShowReportsSheet(false);
-                  onNavigate('attendance');
-                }}
-                className="w-full min-h-[52px] flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-800 px-4 py-2.5 text-left"
-              >
-                <div className="flex items-center gap-3">
-                  <FileSpreadsheet className="w-5 h-5 text-red-500" />
-                  <div>
-                    <p className="text-xs font-semibold text-slate-900 dark:text-white">
-                      Attendance & Duty Hours Report
+
+            <div className="flex-1 overflow-y-auto space-y-2.5 pr-0.5">
+              {(!isClient || currentUser.permissions.includes('view_and_download')) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowReportsSheet(false);
+                    setShowFullReportsModal(true);
+                  }}
+                  className="w-full min-h-[48px] flex items-center justify-between rounded-xl bg-slate-900 dark:bg-blue-600 px-4 py-2.5 text-left text-white"
+                >
+                  <div className="flex items-center gap-3">
+                    <FileDown className="w-5 h-5 shrink-0" />
+                    <div>
+                      <p className="text-xs font-bold">
+                        All Reports PDF Center (Custom Filters)
+                      </p>
+                      <p className="text-[11px] text-slate-300 dark:text-blue-100">
+                        Filter by Date, Branch, Punch In/Out &amp; Download All PDFs
+                      </p>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 shrink-0" />
+                </button>
+              )}
+
+              {!isClient && (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowReportsSheet(false);
+                      onNavigate('attendance');
+                    }}
+                    className="flex items-center gap-3 text-left flex-1 min-w-0"
+                  >
+                    <FileSpreadsheet className="w-5 h-5 text-red-500 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                        Attendance Report (Punch In / Out)
+                      </p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {attendance.length} logs · Geofence &amp; duty hours
+                      </p>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportAttendancePdf(
+                        attendance,
+                        branches,
+                        'All Dates',
+                        'All Branches',
+                        companyName,
+                        companyEmail,
+                        companyPhone,
+                        'All Punch Logs'
+                      )
+                    }
+                    className="min-h-[36px] inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 text-[11px] font-semibold text-white shrink-0"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    PDF
+                  </button>
+                </div>
+              )}
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowReportsSheet(false);
+                    onNavigateSubTab('patrol_gate', 'gate');
+                  }}
+                  className="flex items-center gap-3 text-left flex-1 min-w-0"
+                >
+                  <QrCode className="w-5 h-5 text-red-500 shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                      Gate Pass Entry / Exit Report (All Details)
                     </p>
-                    <p className="text-[11px] text-slate-500">
-                      PDF & CSV exports with Punch In / Out & Geofence logs
+                    <p className="text-[11px] text-slate-500 truncate">
+                      {gatePasses.length} passes · Visitor, Vendor, Delivery &amp; In/Out
                     </p>
                   </div>
+                </button>
+                {(!isClient || currentUser.permissions.includes('view_and_download')) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportGatePassReportPdf(
+                        gatePasses,
+                        branches,
+                        `All Branches · ${gatePasses.length} Gate Entries`,
+                        companyName,
+                        companyEmail,
+                        companyPhone
+                      )
+                    }
+                    className="min-h-[36px] inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 text-[11px] font-semibold text-white shrink-0"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    PDF
+                  </button>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 flex items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowReportsSheet(false);
+                    onNavigateSubTab('crm_visits', 'visits');
+                  }}
+                  className="flex items-center gap-3 text-left flex-1 min-w-0"
+                >
+                  <MapPin className="w-5 h-5 text-red-500 shrink-0" />
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                      Site Visit Audit Reports
+                    </p>
+                    <p className="text-[11px] text-slate-500 truncate">
+                      {siteVisits.length} visits · Geo-tagged summaries &amp; checklists
+                    </p>
+                  </div>
+                </button>
+                {(!isClient || currentUser.permissions.includes('view_and_download')) && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportAllSiteVisitsPdf(
+                        siteVisits,
+                        branches,
+                        `All Branches · ${siteVisits.length} Site Visits`,
+                        companyName,
+                        companyEmail,
+                        companyPhone
+                      )
+                    }
+                    className="min-h-[36px] inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 text-[11px] font-semibold text-white shrink-0"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    PDF
+                  </button>
+                )}
+              </div>
+
+              {!isClient && (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowReportsSheet(false);
+                      onNavigateSubTab('crm_visits', 'crm');
+                    }}
+                    className="flex items-center gap-3 text-left flex-1 min-w-0"
+                  >
+                    <Briefcase className="w-5 h-5 text-red-500 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                        CRM Pipeline &amp; Leads Report
+                      </p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {leads.length} leads · Stages, owners &amp; pipeline value
+                      </p>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportCrmLeadsPdf(
+                        leads,
+                        branches,
+                        `All Branches · ${leads.length} CRM Leads`,
+                        companyName,
+                        companyEmail,
+                        companyPhone
+                      )
+                    }
+                    className="min-h-[36px] inline-flex items-center gap-1 rounded-lg bg-slate-900 dark:bg-blue-600 px-3 text-[11px] font-semibold text-white shrink-0"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    PDF
+                  </button>
                 </div>
-                <ChevronRight className="w-4 h-4 text-slate-400" />
-              </button>
+              )}
+
+              {!isClient && (
+                <div className="rounded-xl border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowReportsSheet(false);
+                      onNavigateSubTab('patrol_gate', 'patrol');
+                    }}
+                    className="flex items-center gap-3 text-left flex-1 min-w-0"
+                  >
+                    <ShieldCheck className="w-5 h-5 text-red-500 shrink-0" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                        Night Patrol Checkpoints Report
+                      </p>
+                      <p className="text-[11px] text-slate-500 truncate">
+                        {patrols.length} patrol logs · QR &amp; GPS verification
+                      </p>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportPatrolLogsPdf(
+                        patrols,
+                        branches,
+                        `All Branches · ${patrols.length} Patrol Logs`,
+                        companyName,
+                        companyEmail,
+                        companyPhone
+                      )
+                    }
+                    className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-3 text-[11px] font-semibold text-slate-800 dark:text-slate-100 shrink-0"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    PDF
+                  </button>
+                </div>
+              )}
 
               <button
                 type="button"
@@ -1845,60 +2062,16 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
                   setShowReportsSheet(false);
                   onNavigateSubTab('payroll', 'payslips');
                 }}
-                className="w-full min-h-[52px] flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-800 px-4 py-2.5 text-left"
+                className="w-full min-h-[50px] flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-800 px-3.5 py-2.5 text-left"
               >
                 <div className="flex items-center gap-3">
                   <Wallet className="w-5 h-5 text-red-500" />
                   <div>
                     <p className="text-xs font-semibold text-slate-900 dark:text-white">
-                      Salary Payslips & Statutory Compliance
+                      Salary Payslips &amp; Statutory Compliance
                     </p>
                     <p className="text-[11px] text-slate-500">
-                      Download monthly payslips & configure compliance items
-                    </p>
-                  </div>
-                </div>
-                <ChevronRight className="w-4 h-4 text-slate-400" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setShowReportsSheet(false);
-                  onNavigateSubTab('crm_visits', 'visits');
-                }}
-                className="w-full min-h-[52px] flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-800 px-4 py-2.5 text-left"
-              >
-                <div className="flex items-center gap-3">
-                  <MapPin className="w-5 h-5 text-red-500" />
-                  <div>
-                    <p className="text-xs font-semibold text-slate-900 dark:text-white">
-                      Site Visit Audit Reports
-                    </p>
-                    <p className="text-[11px] text-slate-500">
-                      Geo-tagged visit summaries, checklist & client PDFs
-                    </p>
-                  </div>
-                </div>
-                <ChevronRight className="w-4 h-4 text-slate-400" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setShowReportsSheet(false);
-                  onNavigateSubTab('patrol_gate', 'patrol');
-                }}
-                className="w-full min-h-[52px] flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-800 px-4 py-2.5 text-left"
-              >
-                <div className="flex items-center gap-3">
-                  <QrCode className="w-5 h-5 text-red-500" />
-                  <div>
-                    <p className="text-xs font-semibold text-slate-900 dark:text-white">
-                      Night Patrol Checkpoints & Gate Logs
-                    </p>
-                    <p className="text-[11px] text-slate-500">
-                      Live QR patrol verifications & gate pass registers
+                      Download monthly payslips &amp; compliance statements
                     </p>
                   </div>
                 </div>
@@ -2240,6 +2413,22 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
           onApproveOnboarding={onApproveOnboarding}
           onToggleActiveStatus={onToggleOnboardingStatus}
           onClose={() => setSelectedEmployeeForDetails(null)}
+        />
+      )}
+
+      {showFullReportsModal && (
+        <ReportsExportModal
+          currentUser={currentUser}
+          branches={branches}
+          attendance={attendance}
+          siteVisits={siteVisits}
+          gatePasses={gatePasses}
+          leads={leads}
+          patrols={patrols}
+          companyName={companyName}
+          companyEmail={companyEmail}
+          companyPhone={companyPhone}
+          onClose={() => setShowFullReportsModal(false)}
         />
       )}
     </div>

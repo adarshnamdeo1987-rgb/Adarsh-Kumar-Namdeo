@@ -124,6 +124,9 @@ export const AttendanceModule: React.FC<AttendanceModuleProps> = ({
     currentUser.primaryBranchId || branches[0]?.id || ''
   );
   const [filterBranchId, setFilterBranchId] = useState('all');
+  const [punchFilter, setPunchFilter] = useState<
+    'all' | 'completed_inout' | 'active_in_only' | 'with_punch_in' | 'absent_only'
+  >('all');
   const [startDate, setStartDate] = useState(() => {
     const d = new Date();
     d.setDate(1);
@@ -490,14 +493,34 @@ export const AttendanceModule: React.FC<AttendanceModuleProps> = ({
     });
   };
 
+  const punchFilterLabelMap: Record<typeof punchFilter, string> = {
+    all: 'All Punch Records',
+    completed_inout: 'Punch In & Punch Out Completed',
+    active_in_only: 'Punch In Only (On Duty)',
+    with_punch_in: 'All With Punch In',
+    absent_only: 'Absent Only',
+  };
+
   const filteredRecords = useMemo(() => {
     return attendance.filter((r) => {
       if (filterBranchId !== 'all' && r.branchId !== filterBranchId) return false;
       if (startDate && r.dateStr < startDate) return false;
       if (endDate && r.dateStr > endDate) return false;
+      if (punchFilter === 'completed_inout') {
+        return Boolean(r.checkInTime && r.checkOutTime);
+      }
+      if (punchFilter === 'active_in_only') {
+        return Boolean(r.checkInTime && !r.checkOutTime && r.status !== 'absent');
+      }
+      if (punchFilter === 'with_punch_in') {
+        return Boolean(r.checkInTime);
+      }
+      if (punchFilter === 'absent_only') {
+        return r.status === 'absent';
+      }
       return true;
     });
-  }, [attendance, filterBranchId, startDate, endDate]);
+  }, [attendance, filterBranchId, startDate, endDate, punchFilter]);
 
   const myRecords = attendance.filter((r) => r.uid === currentUser.uid);
   const myPresentCount = myRecords.filter(
@@ -1054,8 +1077,8 @@ export const AttendanceModule: React.FC<AttendanceModuleProps> = ({
 
       {/* Custom Date Range Filter & Export Bar */}
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6">
-        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 pb-5 border-b border-slate-100 dark:border-slate-800">
-          <div className="grid sm:grid-cols-3 gap-3 flex-1">
+        <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-4 pb-5 border-b border-slate-100 dark:border-slate-800">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-3 flex-1">
             <div>
               <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
                 Branch Filter
@@ -1071,6 +1094,24 @@ export const AttendanceModule: React.FC<AttendanceModuleProps> = ({
                     {b.name}
                   </option>
                 ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                Punch In / Punch Out Option
+              </label>
+              <select
+                value={punchFilter}
+                onChange={(e) =>
+                  setPunchFilter(e.target.value as typeof punchFilter)
+                }
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white"
+              >
+                <option value="all">All Punch Logs</option>
+                <option value="completed_inout">Punch In &amp; Out Completed</option>
+                <option value="active_in_only">Punch In Only (On Duty)</option>
+                <option value="with_punch_in">All With Punch In</option>
+                <option value="absent_only">Absent Only</option>
               </select>
             </div>
             <div>
@@ -1155,13 +1196,14 @@ export const AttendanceModule: React.FC<AttendanceModuleProps> = ({
                       : branchMap.get(filterBranchId) || filterBranchId,
                     companyName,
                     companyEmail,
-                    companyPhone
+                    companyPhone,
+                    punchFilterLabelMap[punchFilter]
                   )
                 }
                 className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
               >
                 <Download className="w-3.5 h-3.5" />
-                Download PDF
+                Attendance PDF
               </button>
             </div>
           )}

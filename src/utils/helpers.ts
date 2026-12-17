@@ -4,7 +4,10 @@ import QRCode from 'qrcode';
 import {
   AttendanceRecord,
   Branch,
+  CrmLead,
+  GatePass,
   OnboardingCandidate,
+  PatrolLog,
   PayrollSlip,
   SiteVisit,
   UserAccount,
@@ -19,6 +22,104 @@ export const COMPANY_DEFAULT = {
   phone: '9763700090',
   defaultLogo: '/assets/aistudio/logo_697556f7.png',
 };
+
+let activeCompanyLogoUrl = COMPANY_DEFAULT.defaultLogo;
+
+export function setActiveCompanyLogoUrl(url?: string): void {
+  const cleaned = (url || '').trim();
+  activeCompanyLogoUrl = cleaned || COMPANY_DEFAULT.defaultLogo;
+}
+
+export function getActiveCompanyLogoUrl(explicitUrl?: string): string {
+  const cleaned = (explicitUrl || '').trim();
+  return cleaned || activeCompanyLogoUrl || COMPANY_DEFAULT.defaultLogo;
+}
+
+export interface PdfLogoAsset {
+  dataUrl: string;
+  width: number;
+  height: number;
+}
+
+const pdfLogoAssetCache = new Map<string, PdfLogoAsset>();
+
+function loadImageAsPngAsset(url: string): Promise<PdfLogoAsset | null> {
+  if (!url || typeof document === 'undefined') return Promise.resolve(null);
+  const cached = pdfLogoAssetCache.get(url);
+  if (cached) return Promise.resolve(cached);
+
+  return new Promise<PdfLogoAsset | null>((resolve) => {
+    let settled = false;
+    const finish = (asset: PdfLogoAsset | null) => {
+      if (settled) return;
+      settled = true;
+      if (asset) {
+        pdfLogoAssetCache.set(url, asset);
+      }
+      resolve(asset);
+    };
+
+    const timer = window.setTimeout(() => finish(null), 2500);
+    const img = new Image();
+    if (!url.startsWith('data:')) {
+      img.crossOrigin = 'anonymous';
+    }
+    img.onload = () => {
+      window.clearTimeout(timer);
+      try {
+        const w = img.naturalWidth || img.width || 212;
+        const h = img.naturalHeight || img.height || 184;
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          finish(
+            url.startsWith('data:image/')
+              ? { dataUrl: url, width: w, height: h }
+              : null
+          );
+          return;
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+        finish({
+          dataUrl: canvas.toDataURL('image/png'),
+          width: w,
+          height: h,
+        });
+      } catch {
+        finish(
+          url.startsWith('data:image/')
+            ? {
+                dataUrl: url,
+                width: img.naturalWidth || 212,
+                height: img.naturalHeight || 184,
+              }
+            : null
+        );
+      }
+    };
+    img.onerror = () => {
+      window.clearTimeout(timer);
+      finish(null);
+    };
+    img.src = url;
+  });
+}
+
+export async function resolveCompanyLogoAsset(
+  explicitUrl?: string
+): Promise<PdfLogoAsset | null> {
+  const targetUrl = getActiveCompanyLogoUrl(explicitUrl);
+  const primary = await loadImageAsPngAsset(targetUrl);
+  if (primary) return primary;
+  if (targetUrl !== COMPANY_DEFAULT.defaultLogo) {
+    return loadImageAsPngAsset(COMPANY_DEFAULT.defaultLogo);
+  }
+  return null;
+}
 
 export function resolveAppBaseUrl(customBaseUrl?: string): string {
   const cleanCustom = (customBaseUrl || '').trim().replace(/\/+$/, '');
@@ -444,67 +545,147 @@ function addPdfHeader(
   subtitle: string,
   companyName: string,
   email: string,
-  phone: string
+  phone: string,
+  logoAsset?: PdfLogoAsset | null
 ) {
+  const pageWidth = pdf.internal.pageSize.getWidth();
   pdf.setFillColor(15, 23, 42);
-  pdf.rect(0, 0, pdf.internal.pageSize.getWidth(), 28, 'F');
+  pdf.rect(0, 0, pageWidth, 28, 'F');
+
+  let textStartX = 14;
+  if (logoAsset?.dataUrl) {
+    try {
+      pdf.setFillColor(255, 255, 255);
+      pdf.roundedRect(10, 4, 22, 20, 2, 2, 'F');
+      const maxW = 19;
+      const maxH = 17;
+      const ratio = (logoAsset.width || 1) / (logoAsset.height || 1);
+      let drawW = maxW;
+      let drawH = drawW / ratio;
+      if (drawH > maxH) {
+        drawH = maxH;
+        drawW = drawH * ratio;
+      }
+      const drawX = 10 + (22 - drawW) / 2;
+      const drawY = 4 + (20 - drawH) / 2;
+      pdf.addImage(logoAsset.dataUrl, 'PNG', drawX, drawY, drawW, drawH);
+      textStartX = 36;
+    } catch {
+      textStartX = 14;
+    }
+  }
+
   pdf.setTextColor(255, 255, 255);
   pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(15);
-  pdf.text(companyName || COMPANY_DEFAULT.name, 14, 12);
+  pdf.setFontSize(14);
+  pdf.text(companyName || COMPANY_DEFAULT.name, textStartX, 12);
   pdf.setFont('helvetica', 'normal');
-  pdf.setFontSize(9);
+  pdf.setFontSize(8.5);
   pdf.text(
     `${email || COMPANY_DEFAULT.email}  |  +91 ${phone || COMPANY_DEFAULT.phone}`,
-    14,
+    textStartX,
     19
   );
-  pdf.setFontSize(11);
+  pdf.setFontSize(10.5);
   pdf.setFont('helvetica', 'bold');
-  pdf.text(title, pdf.internal.pageSize.getWidth() - 14, 12, {
+  pdf.text(title, pageWidth - 14, 12, {
     align: 'right',
   });
   pdf.setFont('helvetica', 'normal');
-  pdf.setFontSize(8.5);
-  pdf.text(subtitle, pdf.internal.pageSize.getWidth() - 14, 19, {
+  pdf.setFontSize(8);
+  pdf.text(subtitle, pageWidth - 14, 19, {
     align: 'right',
   });
   pdf.setTextColor(15, 23, 42);
 }
 
-export function exportAttendancePdf(
+function formatReportTimestamp(iso?: string): string {
+  if (!iso) return '-';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString([], {
+    day: '2-digit',
+    month: 'short',
+    year: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function formatGateDuration(checkInIso?: string, checkOutIso?: string): string {
+  if (!checkInIso || !checkOutIso) return '-';
+  const inMs = new Date(checkInIso).getTime();
+  const outMs = new Date(checkOutIso).getTime();
+  if (!Number.isFinite(inMs) || !Number.isFinite(outMs) || outMs < inMs) {
+    return '-';
+  }
+  const mins = Math.round((outMs - inMs) / 60000);
+  if (mins < 60) return `${mins}m`;
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  return `${h}h ${String(m).padStart(2, '0')}m`;
+}
+
+export async function exportAttendancePdf(
   records: AttendanceRecord[],
   branches: Branch[],
   dateRangeLabel: string,
   branchLabel: string,
   companyName = COMPANY_DEFAULT.name,
   email = COMPANY_DEFAULT.email,
-  phone = COMPANY_DEFAULT.phone
-): void {
+  phone = COMPANY_DEFAULT.phone,
+  punchFilterLabel = 'All Punch Logs',
+  logoUrl?: string
+): Promise<void> {
+  const logoAsset = await resolveCompanyLogoAsset(logoUrl);
   const pdf = new jsPDF({ orientation: 'landscape' });
   addPdfHeader(
     pdf,
-    'ATTENDANCE REGISTER REPORT',
-    `${branchLabel} · ${dateRangeLabel}`,
+    'ATTENDANCE PUNCH IN / PUNCH OUT REPORT',
+    `${branchLabel} · ${dateRangeLabel} · ${punchFilterLabel}`,
     companyName,
     email,
-    phone
+    phone,
+    logoAsset
   );
 
   const branchMap = new Map(branches.map((b) => [b.id, b.name]));
+  const punchedInCount = records.filter((r) => Boolean(r.checkInTime)).length;
+  const punchedOutCount = records.filter((r) => Boolean(r.checkOutTime)).length;
+  const activeDutyCount = records.filter(
+    (r) => Boolean(r.checkInTime) && !r.checkOutTime && r.status !== 'absent'
+  ).length;
+  const presentCount = records.filter(
+    (r) => r.status === 'present' || r.status === 'late'
+  ).length;
+  const halfDayCount = records.filter((r) => r.status === 'half_day').length;
+  const absentCount = records.filter((r) => r.status === 'absent').length;
+  const totalWorkedMins = records.reduce(
+    (acc, r) => acc + (typeof r.workedMinutes === 'number' ? r.workedMinutes : 0),
+    0
+  );
+
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(8.5);
+  pdf.setTextColor(30, 41, 59);
+  pdf.text(
+    `Summary: Total ${records.length}  |  Punch In: ${punchedInCount}  |  Punch Out: ${punchedOutCount}  |  On Duty: ${activeDutyCount}  |  Present: ${presentCount}  |  Half Day: ${halfDayCount}  |  Absent: ${absentCount}  |  Worked: ${formatMinutesAsHm(totalWorkedMins)}`,
+    14,
+    34
+  );
 
   autoTable(pdf, {
-    startY: 34,
+    startY: 38,
     head: [
       [
         'Date',
         'Emp ID',
         'Employee Name',
         'Branch',
-        'Punch In / Out',
-        'Worked / Assigned',
+        'Punch In (Time & GPS)',
+        'Punch Out (Time & GPS)',
+        'Worked / Target',
         'Method',
-        'Geofence (In / Out)',
         'Status',
       ],
     ],
@@ -515,42 +696,47 @@ export function exportAttendancePdf(
           ? `${formatMinutesAsHm(r.workedMinutes)} / ${assignedHrs}h`
           : r.checkOutTime
           ? `- / ${assignedHrs}h`
+          : r.status === 'absent'
+          ? `0h / ${assignedHrs}h`
           : `Active / ${assignedHrs}h`;
-      const inGeo = r.withinGeofence
-        ? `In:${r.distanceMeters ?? 0}m`
-        : `In-Out:${r.distanceMeters ?? 0}m`;
-      const outGeo =
-        typeof r.checkOutDistanceMeters === 'number'
-          ? r.checkOutWithinGeofence
-            ? ` / Out:${r.checkOutDistanceMeters}m`
-            : ` / Out-Out:${r.checkOutDistanceMeters}m`
-          : '';
+      const inGeo = r.checkInTime
+        ? `${r.checkInTime} (${r.withinGeofence ? 'In' : 'Out'}:${r.distanceMeters ?? 0}m)`
+        : '-';
+      const outGeo = r.checkOutTime
+        ? typeof r.checkOutDistanceMeters === 'number'
+          ? `${r.checkOutTime} (${r.checkOutWithinGeofence ? 'In' : 'Out'}:${r.checkOutDistanceMeters}m)`
+          : r.checkOutTime
+        : r.status === 'absent'
+        ? '-'
+        : 'On Duty (Open)';
       return [
         r.dateStr,
         r.empCode,
         r.empName,
         branchMap.get(r.branchId) || r.branchId,
-        `${r.checkInTime || '-'} -> ${r.checkOutTime || 'On Duty'}`,
+        inGeo,
+        outGeo,
         hrsText,
         r.method.toUpperCase(),
-        `${inGeo}${outGeo}`,
         r.status.replace('_', ' ').toUpperCase(),
       ];
     }),
-    styles: { fontSize: 8, cellPadding: 2.3 },
+    styles: { fontSize: 7.8, cellPadding: 2.2 },
     headStyles: { fillColor: [29, 78, 216] },
   });
 
-  pdf.save(`securise-attendance-${Date.now()}.pdf`);
+  pdf.save(`securise-attendance-report-${Date.now()}.pdf`);
 }
 
-export function exportPayslipPdf(
+export async function exportPayslipPdf(
   slip: PayrollSlip,
   branchName: string,
   companyName = COMPANY_DEFAULT.name,
   email = COMPANY_DEFAULT.email,
-  phone = COMPANY_DEFAULT.phone
-): void {
+  phone = COMPANY_DEFAULT.phone,
+  logoUrl?: string
+): Promise<void> {
+  const logoAsset = await resolveCompanyLogoAsset(logoUrl);
   const pdf = new jsPDF();
   addPdfHeader(
     pdf,
@@ -558,7 +744,8 @@ export function exportPayslipPdf(
     `Pay Period: ${slip.monthStr}`,
     companyName,
     email,
-    phone
+    phone,
+    logoAsset
   );
 
   autoTable(pdf, {
@@ -665,13 +852,15 @@ export function exportPayslipPdf(
   pdf.save(`payslip-${slip.empCode}-${slip.monthStr}.pdf`);
 }
 
-export function exportSiteVisitPdf(
+export async function exportSiteVisitPdf(
   visit: SiteVisit,
   branchName: string,
   companyName = COMPANY_DEFAULT.name,
   email = COMPANY_DEFAULT.email,
-  phone = COMPANY_DEFAULT.phone
-): void {
+  phone = COMPANY_DEFAULT.phone,
+  logoUrl?: string
+): Promise<void> {
+  const logoAsset = await resolveCompanyLogoAsset(logoUrl);
   const pdf = new jsPDF();
   addPdfHeader(
     pdf,
@@ -679,7 +868,8 @@ export function exportSiteVisitPdf(
     `Visit Date: ${visit.visitDate}`,
     companyName,
     email,
-    phone
+    phone,
+    logoAsset
   );
 
   autoTable(pdf, {
@@ -739,13 +929,336 @@ export function exportSiteVisitPdf(
   pdf.save(`site-visit-${visit.clientName.replace(/\s+/g, '-')}.pdf`);
 }
 
-export function exportJoiningFormPdf(
+export async function exportAllSiteVisitsPdf(
+  visits: SiteVisit[],
+  branches: Branch[],
+  filterLabel: string,
+  companyName = COMPANY_DEFAULT.name,
+  email = COMPANY_DEFAULT.email,
+  phone = COMPANY_DEFAULT.phone,
+  logoUrl?: string
+): Promise<void> {
+  const logoAsset = await resolveCompanyLogoAsset(logoUrl);
+  const pdf = new jsPDF({ orientation: 'landscape' });
+  addPdfHeader(
+    pdf,
+    'FIELD SITE VISIT REPORTS REGISTER',
+    filterLabel || `Total Visits: ${visits.length}`,
+    companyName,
+    email,
+    phone,
+    logoAsset
+  );
+
+  const branchMap = new Map(branches.map((b) => [b.id, b.name]));
+  const dispatchedCount = visits.filter((v) => v.reportSent).length;
+  const uniqueClients = new Set(visits.map((v) => v.clientName)).size;
+  const uniqueAgents = new Set(visits.map((v) => v.agentName)).size;
+
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(8.5);
+  pdf.setTextColor(30, 41, 59);
+  pdf.text(
+    `Summary: Total Visits ${visits.length}  |  Dispatched: ${dispatchedCount}  |  Clients Covered: ${uniqueClients}  |  Field Agents: ${uniqueAgents}`,
+    14,
+    34
+  );
+
+  autoTable(pdf, {
+    startY: 38,
+    head: [
+      [
+        'Visit Date',
+        'Branch / Site',
+        'Client & Email',
+        'Field Agent',
+        'Geo-Tag (GPS)',
+        'Checklist',
+        'Discussion Points',
+        'Action Items',
+        'Report Status',
+      ],
+    ],
+    body: visits.map((v) => {
+      const totalChecks = v.checklistItems?.length || 0;
+      const doneChecks = (v.checklistItems || []).filter((c) => c.checked).length;
+      return [
+        v.visitDate,
+        branchMap.get(v.branchId) || v.branchId,
+        `${v.clientName}${v.clientEmail ? `\n${v.clientEmail}` : ''}`,
+        v.agentName,
+        v.lat && v.lng ? `${v.lat.toFixed(4)}, ${v.lng.toFixed(4)}` : 'GPS Logged',
+        totalChecks > 0 ? `${doneChecks}/${totalChecks} Checked` : 'N/A',
+        v.discussionPoints || '-',
+        v.actionItems || '-',
+        v.reportSent ? 'DISPATCHED' : 'LOGGED',
+      ];
+    }),
+    styles: { fontSize: 7.5, cellPadding: 2.1, overflow: 'linebreak' },
+    headStyles: { fillColor: [29, 78, 216] },
+  });
+
+  pdf.save(`securise-site-visits-report-${Date.now()}.pdf`);
+}
+
+export async function exportGatePassReportPdf(
+  passes: GatePass[],
+  branches: Branch[],
+  filterLabel: string,
+  companyName = COMPANY_DEFAULT.name,
+  email = COMPANY_DEFAULT.email,
+  phone = COMPANY_DEFAULT.phone,
+  logoUrl?: string
+): Promise<void> {
+  const logoAsset = await resolveCompanyLogoAsset(logoUrl);
+  const pdf = new jsPDF({ orientation: 'landscape' });
+  addPdfHeader(
+    pdf,
+    'GATE PASS ENTRY & EXIT REPORT',
+    filterLabel || `Total Gate Entries: ${passes.length}`,
+    companyName,
+    email,
+    phone,
+    logoAsset
+  );
+
+  const branchMap = new Map(branches.map((b) => [b.id, b.name]));
+  const pendingCount = passes.filter((p) => p.status === 'pending').length;
+  const approvedCount = passes.filter((p) => p.status === 'approved').length;
+  const checkedInCount = passes.filter((p) => p.status === 'checked_in').length;
+  const checkedOutCount = passes.filter((p) => p.status === 'checked_out').length;
+  const declinedCount = passes.filter((p) => p.status === 'declined').length;
+
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(8.5);
+  pdf.setTextColor(30, 41, 59);
+  pdf.text(
+    `Summary: Total ${passes.length}  |  Pending: ${pendingCount}  |  Approved: ${approvedCount}  |  Checked In: ${checkedInCount}  |  Checked Out: ${checkedOutCount}  |  Declined: ${declinedCount}`,
+    14,
+    34
+  );
+
+  autoTable(pdf, {
+    startY: 38,
+    head: [
+      [
+        'Pass Code & Type',
+        'Branch',
+        'Visitor / Vendor / Courier',
+        'Vehicle & Purpose',
+        'Concern Person & WhatsApp',
+        'Approved / Decision',
+        'Entry (Check-In)',
+        'Exit (Check-Out)',
+        'Stay',
+        'Status',
+      ],
+    ],
+    body: passes.map((gp) => {
+      const visitorDetails = [
+        gp.visitorName,
+        gp.company ? `Co: ${gp.company}` : '',
+        gp.phone ? `Mob: ${gp.phone}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      const vehiclePurpose = [
+        gp.purpose,
+        gp.vehicleNo ? `Vehicle: ${gp.vehicleNo}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      const concernDetails = [
+        gp.hostName || 'Assigned Host',
+        gp.concernPersonPhone || '',
+        gp.whatsappSent ? 'WhatsApp: Sent' : 'WhatsApp: No',
+      ]
+        .filter(Boolean)
+        .join('\n');
+      const decisionDetails =
+        gp.status === 'declined'
+          ? `Declined${gp.declineReason ? `: ${gp.declineReason}` : ''}`
+          : gp.approvedByName || (gp.status === 'pending' ? 'Awaiting' : 'Approved');
+      const checkInDetails = gp.checkInTime
+        ? `${formatReportTimestamp(gp.checkInTime)}${gp.checkInByName ? `\nBy: ${gp.checkInByName}` : ''}`
+        : '-';
+      const checkOutDetails = gp.checkOutTime
+        ? `${formatReportTimestamp(gp.checkOutTime)}${gp.checkOutByName ? `\nBy: ${gp.checkOutByName}` : ''}`
+        : gp.status === 'checked_in'
+        ? 'Inside Premises'
+        : '-';
+
+      return [
+        `${gp.qrCode}\n${gp.passType.toUpperCase()}`,
+        branchMap.get(gp.branchId) || gp.branchId,
+        visitorDetails,
+        vehiclePurpose,
+        concernDetails,
+        decisionDetails,
+        checkInDetails,
+        checkOutDetails,
+        formatGateDuration(gp.checkInTime, gp.checkOutTime),
+        gp.status === 'declined'
+          ? 'CANCELLED'
+          : gp.status.replace('_', ' ').toUpperCase(),
+      ];
+    }),
+    styles: { fontSize: 7.2, cellPadding: 2, overflow: 'linebreak' },
+    headStyles: { fillColor: [15, 23, 42] },
+  });
+
+  pdf.save(`securise-gate-pass-entry-exit-${Date.now()}.pdf`);
+}
+
+export async function exportCrmLeadsPdf(
+  leads: CrmLead[],
+  branches: Branch[],
+  filterLabel: string,
+  companyName = COMPANY_DEFAULT.name,
+  email = COMPANY_DEFAULT.email,
+  phone = COMPANY_DEFAULT.phone,
+  logoUrl?: string
+): Promise<void> {
+  const logoAsset = await resolveCompanyLogoAsset(logoUrl);
+  const pdf = new jsPDF({ orientation: 'landscape' });
+  addPdfHeader(
+    pdf,
+    'CRM PIPELINE & CLIENT LEADS REPORT',
+    filterLabel || `Total Leads: ${leads.length}`,
+    companyName,
+    email,
+    phone,
+    logoAsset
+  );
+
+  const branchMap = new Map(branches.map((b) => [b.id, b.name]));
+  const totalPipelineValue = leads.reduce(
+    (acc, l) => acc + (Number(l.estimatedValue) || 0),
+    0
+  );
+  const wonLeads = leads.filter((l) => l.stage === 'won');
+  const wonValue = wonLeads.reduce(
+    (acc, l) => acc + (Number(l.estimatedValue) || 0),
+    0
+  );
+  const openCount = leads.filter(
+    (l) => l.stage !== 'won' && l.stage !== 'lost'
+  ).length;
+
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(8.5);
+  pdf.setTextColor(30, 41, 59);
+  pdf.text(
+    `Summary: Total Leads ${leads.length}  |  Open Pipeline: ${openCount}  |  Won Deals: ${wonLeads.length}  |  Pipeline Value: INR ${totalPipelineValue.toLocaleString('en-IN')}  |  Won Value: INR ${wonValue.toLocaleString('en-IN')}`,
+    14,
+    34
+  );
+
+  autoTable(pdf, {
+    startY: 38,
+    head: [
+      [
+        'Organization',
+        'Decision Maker',
+        'Branch',
+        'Contact (Phone / Email)',
+        'Stage',
+        'Assigned Owner',
+        'Est. Value (INR)',
+        'Requirements / Notes',
+      ],
+    ],
+    body: leads.map((ld) => [
+      ld.company,
+      ld.clientName,
+      branchMap.get(ld.branchId) || ld.branchId,
+      [ld.phone, ld.email].filter(Boolean).join('\n') || 'Not provided',
+      ld.stage.replace('_', ' ').toUpperCase(),
+      ld.assignedToName || '-',
+      (ld.estimatedValue || 0).toLocaleString('en-IN'),
+      ld.notes || '-',
+    ]),
+    styles: { fontSize: 7.8, cellPadding: 2.2, overflow: 'linebreak' },
+    headStyles: { fillColor: [29, 78, 216] },
+  });
+
+  pdf.save(`securise-crm-pipeline-report-${Date.now()}.pdf`);
+}
+
+export async function exportPatrolLogsPdf(
+  patrols: PatrolLog[],
+  branches: Branch[],
+  filterLabel: string,
+  companyName = COMPANY_DEFAULT.name,
+  email = COMPANY_DEFAULT.email,
+  phone = COMPANY_DEFAULT.phone,
+  logoUrl?: string
+): Promise<void> {
+  const logoAsset = await resolveCompanyLogoAsset(logoUrl);
+  const pdf = new jsPDF({ orientation: 'landscape' });
+  addPdfHeader(
+    pdf,
+    'NIGHT PATROL CHECKPOINT REPORT',
+    filterLabel || `Total Patrol Logs: ${patrols.length}`,
+    companyName,
+    email,
+    phone,
+    logoAsset
+  );
+
+  const branchMap = new Map(branches.map((b) => [b.id, b.name]));
+  const verifiedCount = patrols.filter((p) => p.status === 'verified').length;
+  const flaggedCount = patrols.filter((p) => p.status === 'flagged').length;
+
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(8.5);
+  pdf.setTextColor(30, 41, 59);
+  pdf.text(
+    `Summary: Total Patrols ${patrols.length}  |  Verified: ${verifiedCount}  |  Flagged: ${flaggedCount}`,
+    14,
+    34
+  );
+
+  autoTable(pdf, {
+    startY: 38,
+    head: [
+      [
+        'Guard Name',
+        'Branch',
+        'Checkpoint',
+        'Patrol Time',
+        'QR Verified',
+        'Geofence & GPS',
+        'Observation Notes',
+        'Status',
+      ],
+    ],
+    body: patrols.map((p) => [
+      p.guardName,
+      branchMap.get(p.branchId) || p.branchId,
+      p.checkpointName,
+      p.patrolTime,
+      p.qrVerified ? 'QR VERIFIED' : 'GPS ONLY',
+      `${p.withinGeofence ? 'Inside Zone' : 'Outside Zone'}${p.lat && p.lng ? ` (${p.lat.toFixed(4)}, ${p.lng.toFixed(4)})` : ''}`,
+      p.notes || '-',
+      p.status.toUpperCase(),
+    ]),
+    styles: { fontSize: 7.8, cellPadding: 2.2, overflow: 'linebreak' },
+    headStyles: { fillColor: [30, 41, 59] },
+  });
+
+  pdf.save(`securise-night-patrol-report-${Date.now()}.pdf`);
+}
+
+export async function exportJoiningFormPdf(
   candidate: OnboardingCandidate,
   branchName: string,
   companyName = COMPANY_DEFAULT.name,
   email = COMPANY_DEFAULT.email,
-  phone = COMPANY_DEFAULT.phone
-): void {
+  phone = COMPANY_DEFAULT.phone,
+  logoUrl?: string
+): Promise<void> {
+  const logoAsset = await resolveCompanyLogoAsset(logoUrl);
   const pdf = new jsPDF();
   addPdfHeader(
     pdf,
@@ -753,7 +1266,8 @@ export function exportJoiningFormPdf(
     `Status: ${candidate.status.replace('_', ' ').toUpperCase()}`,
     companyName,
     email,
-    phone
+    phone,
+    logoAsset
   );
 
   if (candidate.employeePhotoUrl && candidate.employeePhotoUrl.startsWith('data:image')) {
@@ -932,7 +1446,8 @@ export function exportJoiningFormPdf(
       `${candidate.fullName} · ${imageDocs.length} Attached Image(s)`,
       companyName,
       email,
-      phone
+      phone,
+      logoAsset
     );
     let curY = 36;
     imageDocs.forEach((docItem, idx) => {
@@ -962,18 +1477,49 @@ export function exportJoiningFormPdf(
 export async function exportIdCardPdf(
   staff: UserAccount | { name: string; empCode: string; designation: string; department: string; primaryBranchId: string; role: string },
   branchName: string,
-  companyName = COMPANY_DEFAULT.name
+  companyName = COMPANY_DEFAULT.name,
+  logoUrl?: string
 ): Promise<void> {
+  const logoAsset = await resolveCompanyLogoAsset(logoUrl);
   const pdf = new jsPDF({ unit: 'mm', format: [86, 54], orientation: 'landscape' });
   pdf.setFillColor(15, 23, 42);
   pdf.rect(0, 0, 86, 14, 'F');
+
+  let headerTextX = 5;
+  if (logoAsset?.dataUrl) {
+    try {
+      pdf.setFillColor(255, 255, 255);
+      pdf.roundedRect(3.5, 2, 10.5, 10, 1.2, 1.2, 'F');
+      const maxW = 9;
+      const maxH = 8.5;
+      const ratio = (logoAsset.width || 1) / (logoAsset.height || 1);
+      let drawW = maxW;
+      let drawH = drawW / ratio;
+      if (drawH > maxH) {
+        drawH = maxH;
+        drawW = drawH * ratio;
+      }
+      pdf.addImage(
+        logoAsset.dataUrl,
+        'PNG',
+        3.5 + (10.5 - drawW) / 2,
+        2 + (10 - drawH) / 2,
+        drawW,
+        drawH
+      );
+      headerTextX = 16.5;
+    } catch {
+      headerTextX = 5;
+    }
+  }
+
   pdf.setTextColor(255, 255, 255);
   pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(9);
-  pdf.text(companyName, 5, 6.5);
+  pdf.setFontSize(8.5);
+  pdf.text(companyName, headerTextX, 6.5);
   pdf.setFont('helvetica', 'normal');
-  pdf.setFontSize(6);
-  pdf.text('AUTHORIZED PERSONNEL ID CARD', 5, 11);
+  pdf.setFontSize(5.8);
+  pdf.text('AUTHORIZED PERSONNEL ID CARD', headerTextX, 11);
 
   pdf.setTextColor(15, 23, 42);
   pdf.setFont('helvetica', 'bold');
@@ -1012,6 +1558,7 @@ export async function exportNewEmployeeAppQrPdf(options: {
   const email = options.companyEmail || COMPANY_DEFAULT.email;
   const phone = options.companyPhone || COMPANY_DEFAULT.phone;
 
+  const logoAsset = await resolveCompanyLogoAsset(options.logoUrl);
   const pdf = new jsPDF();
   addPdfHeader(
     pdf,
@@ -1021,44 +1568,30 @@ export async function exportNewEmployeeAppQrPdf(options: {
       : 'All New Employees & Field Staff',
     companyName,
     email,
-    phone
+    phone,
+    logoAsset
   );
 
   // Optional logo emblem preview
-  const resolvedLogo = options.logoUrl || COMPANY_DEFAULT.defaultLogo;
-  if (resolvedLogo) {
+  if (logoAsset?.dataUrl) {
     try {
-      const imgData = await new Promise<string>((resolve) => {
-        if (resolvedLogo.startsWith('data:image')) {
-          resolve(resolvedLogo);
-          return;
-        }
-        const img = new Image();
-        img.crossOrigin = 'anonymous';
-        img.onload = () => {
-          try {
-            const canvas = document.createElement('canvas');
-            canvas.width = img.width || 212;
-            canvas.height = img.height || 184;
-            const ctx = canvas.getContext('2d');
-            if (!ctx) {
-              resolve('');
-              return;
-            }
-            ctx.fillStyle = '#FFFFFF';
-            ctx.fillRect(0, 0, canvas.width, canvas.height);
-            ctx.drawImage(img, 0, 0);
-            resolve(canvas.toDataURL('image/png'));
-          } catch {
-            resolve('');
-          }
-        };
-        img.onerror = () => resolve('');
-        img.src = resolvedLogo;
-      });
-      if (imgData) {
-        pdf.addImage(imgData, 'PNG', 14, 34, 34, 30);
+      const maxW = 34;
+      const maxH = 30;
+      const ratio = (logoAsset.width || 1) / (logoAsset.height || 1);
+      let drawW = maxW;
+      let drawH = drawW / ratio;
+      if (drawH > maxH) {
+        drawH = maxH;
+        drawW = drawH * ratio;
       }
+      pdf.addImage(
+        logoAsset.dataUrl,
+        'PNG',
+        14 + (maxW - drawW) / 2,
+        34 + (maxH - drawH) / 2,
+        drawW,
+        drawH
+      );
     } catch {
       // Ignore logo load failures in PDF
     }

@@ -85,6 +85,7 @@ import {
   hashSecretSha256,
   haversineMeters,
   sanitizeId,
+  setActiveCompanyLogoUrl,
   triggerBrowserPush,
 } from './utils/helpers';
 import {
@@ -448,6 +449,13 @@ function MainApplication() {
       // Ignore
     }
   }, [darkMode]);
+
+  // Keep active company logo synced for all generated PDF reports
+  useEffect(() => {
+    setActiveCompanyLogoUrl(
+      settings.webLogoUrl || settings.mobileLogoUrl || COMPANY_DEFAULT.defaultLogo
+    );
+  }, [settings.webLogoUrl, settings.mobileLogoUrl]);
 
   // Load non-sensitive public portal branding & APK download URL before sign-in
   useEffect(() => {
@@ -3109,6 +3117,7 @@ function MainApplication() {
                   loans={loans}
                   leaves={leaves}
                   siteVisits={siteVisits}
+                  leads={leads}
                   messages={messages}
                   queuedCount={queuedCount}
                   online={isOnline}
@@ -3150,6 +3159,7 @@ function MainApplication() {
                   loans={loans}
                   leaves={leaves}
                   siteVisits={siteVisits}
+                  leads={leads}
                   protocols={settings.protocols}
                   messages={messages}
                   focusedGatePassId={focusedGatePassId}
@@ -3377,6 +3387,8 @@ function MainApplication() {
                 canManageOpsLists ? handleSavePatrolCheckpoints : undefined
               }
               companyName={settings.companyName}
+              companyEmail={settings.contactEmail}
+              companyPhone={settings.contactPhone}
               initialSubTab={focusedGatePassId ? 'gate' : patrolSubTab}
               focusedGatePassId={focusedGatePassId}
               onClearFocusedGatePass={() => {

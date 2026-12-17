@@ -31,6 +31,9 @@ import { GeofenceMap } from '../components/GeofenceMap';
 import { CameraCaptureModal } from '../components/CameraCaptureModal';
 import {
   createRecordId,
+  exportCsv,
+  exportGatePassReportPdf,
+  exportPatrolLogsPdf,
   generateQrDataUrl,
   getCurrentGpsPosition,
   haversineMeters,
@@ -45,6 +48,8 @@ interface PatrolAndGateModuleProps {
   patrolCheckpoints: PatrolCheckpointConfig[];
   onSavePatrolCheckpoints?: (items: PatrolCheckpointConfig[]) => Promise<void>;
   companyName?: string;
+  companyEmail?: string;
+  companyPhone?: string;
   initialSubTab?: 'patrol' | 'gate' | 'inventory';
   focusedGatePassId?: string | null;
   onClearFocusedGatePass?: () => void;
@@ -74,6 +79,8 @@ export const PatrolAndGateModule: React.FC<PatrolAndGateModuleProps> = ({
   patrolCheckpoints,
   onSavePatrolCheckpoints,
   companyName = 'SECURISE SERVICES',
+  companyEmail,
+  companyPhone,
   initialSubTab,
   focusedGatePassId,
   onClearFocusedGatePass,
@@ -136,6 +143,9 @@ export const PatrolAndGateModule: React.FC<PatrolAndGateModuleProps> = ({
   const [gateFilter, setGateFilter] = useState<
     'all' | 'approved' | 'checked_in' | 'pending' | 'closed'
   >('all');
+  const [gateTypeFilter, setGateTypeFilter] = useState<
+    'all' | 'visitor' | 'vendor' | 'delivery'
+  >('all');
   const [gateSearch, setGateSearch] = useState('');
   const [updatingPassId, setUpdatingPassId] = useState<string | null>(null);
 
@@ -147,6 +157,9 @@ export const PatrolAndGateModule: React.FC<PatrolAndGateModuleProps> = ({
   const [assignedToName, setAssignedToName] = useState('');
 
   const activeBranch = branches.find((b) => b.id === branchId) || branches[0];
+  const canDownloadReports =
+    currentUser.role !== 'client' ||
+    currentUser.permissions.includes('view_and_download');
   const canManageCheckpoints =
     Boolean(onSavePatrolCheckpoints) &&
     ['admin', 'hr', 'branch_manager', 'supervisor'].includes(currentUser.role);
@@ -501,6 +514,7 @@ export const PatrolAndGateModule: React.FC<PatrolAndGateModuleProps> = ({
   const filteredGatePasses = useMemo(() => {
     const q = gateSearch.trim().toLowerCase();
     return gatePasses.filter((gp) => {
+      if (gateTypeFilter !== 'all' && gp.passType !== gateTypeFilter) return false;
       if (gateFilter === 'approved' && gp.status !== 'approved') return false;
       if (gateFilter === 'checked_in' && gp.status !== 'checked_in') return false;
       if (gateFilter === 'pending' && gp.status !== 'pending') return false;
@@ -521,7 +535,7 @@ export const PatrolAndGateModule: React.FC<PatrolAndGateModuleProps> = ({
         gp.passType.toLowerCase().includes(q)
       );
     });
-  }, [gatePasses, gateFilter, gateSearch]);
+  }, [gatePasses, gateFilter, gateTypeFilter, gateSearch]);
 
   return (
     <div className="space-y-6">
@@ -771,9 +785,64 @@ export const PatrolAndGateModule: React.FC<PatrolAndGateModuleProps> = ({
           </div>
 
           <div className="lg:col-span-7 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6">
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-white mb-4">
-              Night Patrol Verification Log ({branchPatrols.length})
-            </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                Night Patrol Verification Log ({branchPatrols.length})
+              </h3>
+              {canDownloadReports && branchPatrols.length > 0 && (
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportCsv(
+                        `securise-patrol-${activeBranch?.code || 'all'}.csv`,
+                        [
+                          'Guard',
+                          'Branch',
+                          'Checkpoint',
+                          'Time',
+                          'QR Verified',
+                          'Within Geofence',
+                          'Notes',
+                          'Status',
+                        ],
+                        branchPatrols.map((p) => [
+                          p.guardName,
+                          branchMap.get(p.branchId) || p.branchId,
+                          p.checkpointName,
+                          p.patrolTime,
+                          p.qrVerified ? 'Yes' : 'No',
+                          p.withinGeofence ? 'Inside' : 'Outside',
+                          p.notes || '',
+                          p.status,
+                        ])
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    CSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportPatrolLogsPdf(
+                        branchPatrols,
+                        branches,
+                        activeBranch ? activeBranch.name : 'All Branches',
+                        companyName,
+                        companyEmail,
+                        companyPhone
+                      )
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Patrol PDF
+                  </button>
+                </div>
+              )}
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
@@ -1164,43 +1233,136 @@ export const PatrolAndGateModule: React.FC<PatrolAndGateModuleProps> = ({
             <div className="lg:col-span-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                  Gate Entry Records & Check-In / Check-Out ({filteredGatePasses.length})
+                  Gate Entry Records &amp; Check-In / Check-Out ({filteredGatePasses.length})
                 </h3>
-                <div className="relative w-full sm:w-60">
-                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                  <input
-                    type="text"
-                    value={gateSearch}
-                    onChange={(e) => setGateSearch(e.target.value)}
-                    placeholder="Search visitor, vendor, QR..."
-                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-8 pr-3 py-1.5 text-xs text-slate-900 dark:text-white"
-                  />
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative flex-1 sm:w-52">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={gateSearch}
+                      onChange={(e) => setGateSearch(e.target.value)}
+                      placeholder="Search visitor, vendor, QR..."
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-8 pr-3 py-1.5 text-xs text-slate-900 dark:text-white"
+                    />
+                  </div>
+                  {canDownloadReports && filteredGatePasses.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          exportCsv(
+                            `securise-gate-pass-entry-exit-${Date.now()}.csv`,
+                            [
+                              'Pass Code',
+                              'Type',
+                              'Branch',
+                              'Visitor / Vendor',
+                              'Company',
+                              'Visitor Mobile',
+                              'Vehicle No.',
+                              'Purpose',
+                              'Concern Person',
+                              'Concern Mobile',
+                              'WhatsApp Sent',
+                              'Approved By',
+                              'Check-In Time',
+                              'Check-In By',
+                              'Check-Out Time',
+                              'Check-Out By',
+                              'Status',
+                              'Decline Reason',
+                            ],
+                            filteredGatePasses.map((gp) => [
+                              gp.qrCode,
+                              gp.passType,
+                              branchMap.get(gp.branchId) || gp.branchId,
+                              gp.visitorName,
+                              gp.company || '',
+                              gp.phone || '',
+                              gp.vehicleNo || '',
+                              gp.purpose,
+                              gp.hostName || '',
+                              gp.concernPersonPhone || '',
+                              gp.whatsappSent ? 'Yes' : 'No',
+                              gp.approvedByName || '',
+                              gp.checkInTime || '',
+                              gp.checkInByName || '',
+                              gp.checkOutTime || '',
+                              gp.checkOutByName || '',
+                              gp.status,
+                              gp.declineReason || '',
+                            ])
+                          )
+                        }
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        CSV
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          exportGatePassReportPdf(
+                            filteredGatePasses,
+                            branches,
+                            `Type: ${gateTypeFilter.toUpperCase()} · Filter: ${gateFilter.toUpperCase()} · ${filteredGatePasses.length} Passes`,
+                            companyName,
+                            companyEmail,
+                            companyPhone
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Entry/Exit PDF
+                      </button>
+                    </>
+                  )}
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(
-                  [
-                    { id: 'all', label: `All (${gatePasses.length})` },
-                    { id: 'approved', label: `Ready to Check In (${gateCounts.approved})` },
-                    { id: 'checked_in', label: `Inside / Checked In (${gateCounts.checkedIn})` },
-                    { id: 'pending', label: `Pending Approval (${gateCounts.pending})` },
-                    { id: 'closed', label: `Checked Out / Closed (${gateCounts.closed})` },
-                  ] as const
-                ).map((f) => (
-                  <button
-                    key={f.id}
-                    type="button"
-                    onClick={() => setGateFilter(f.id)}
-                    className={`rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
-                      gateFilter === f.id
-                        ? 'bg-slate-900 dark:bg-blue-600 text-white'
-                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                  >
-                    {f.label}
-                  </button>
-                ))}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(
+                    [
+                      { id: 'all', label: `All (${gatePasses.length})` },
+                      { id: 'approved', label: `Ready to Check In (${gateCounts.approved})` },
+                      { id: 'checked_in', label: `Inside / Checked In (${gateCounts.checkedIn})` },
+                      { id: 'pending', label: `Pending Approval (${gateCounts.pending})` },
+                      { id: 'closed', label: `Checked Out / Closed (${gateCounts.closed})` },
+                    ] as const
+                  ).map((f) => (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setGateFilter(f.id)}
+                      className={`rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
+                        gateFilter === f.id
+                          ? 'bg-slate-900 dark:bg-blue-600 text-white'
+                          : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      {f.label}
+                    </button>
+                  ))}
+                </div>
+
+                <select
+                  value={gateTypeFilter}
+                  onChange={(e) =>
+                    setGateTypeFilter(
+                      e.target.value as 'all' | 'visitor' | 'vendor' | 'delivery'
+                    )
+                  }
+                  aria-label="Filter by pass type"
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-1.5 text-[11px] font-medium text-slate-800 dark:text-slate-200"
+                >
+                  <option value="all">All Types</option>
+                  <option value="visitor">Visitors Only</option>
+                  <option value="vendor">Vendors Only</option>
+                  <option value="delivery">Delivery Only</option>
+                </select>
               </div>
 
               <div className="divide-y divide-slate-100 dark:divide-slate-800">

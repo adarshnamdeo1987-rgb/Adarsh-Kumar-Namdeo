@@ -33,12 +33,14 @@ import {
   Power,
   LogIn,
   LogOut,
+  FileDown,
 } from 'lucide-react';
 import {
   ActiveTab,
   AttendanceRecord,
   Branch,
   CommMessage,
+  CrmLead,
   GatePass,
   LeaveRequest,
   LoanRequest,
@@ -65,6 +67,7 @@ import {
 import { CameraCaptureModal } from '../components/CameraCaptureModal';
 import { AndroidApkInstallModal } from '../components/PWABanner';
 import { OnboardedEmployeeDetailsModal } from '../components/OnboardedEmployeeDetailsModal';
+import { ReportsExportModal } from '../components/ReportsExportModal';
 
 interface DashboardModuleProps {
   currentUser: UserAccount;
@@ -76,6 +79,7 @@ interface DashboardModuleProps {
   loans: LoanRequest[];
   leaves: LeaveRequest[];
   siteVisits: SiteVisit[];
+  leads: CrmLead[];
   protocols: SafetyProtocol[];
   messages: CommMessage[];
   focusedGatePassId?: string | null;
@@ -131,6 +135,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   loans,
   leaves,
   siteVisits,
+  leads,
   protocols,
   messages,
   focusedGatePassId,
@@ -161,6 +166,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
     Record<string, string>
   >({});
   const [showAppQrModal, setShowAppQrModal] = useState(false);
+  const [showReportsModal, setShowReportsModal] = useState(false);
   const [showAppQrScanner, setShowAppQrScanner] = useState(false);
   const [appQrDataUrl, setAppQrDataUrl] = useState('');
   const [copiedLink, setCopiedLink] = useState(false);
@@ -431,6 +437,16 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
             >
               <FileSpreadsheet className="w-4 h-4" />
               View Site Visit Reports
+            </button>
+          )}
+          {(!isClient || currentUser.permissions.includes('view_and_download')) && (
+            <button
+              type="button"
+              onClick={() => setShowReportsModal(true)}
+              className="inline-flex items-center gap-2 rounded-lg bg-slate-900 dark:bg-slate-800 border border-slate-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
+            >
+              <FileDown className="w-4 h-4 text-blue-400" />
+              All Reports (PDF)
             </button>
           )}
           {canSeed && (
@@ -1666,6 +1682,22 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
           onApproveOnboarding={onApproveOnboarding}
           onToggleActiveStatus={onToggleOnboardingStatus}
           onClose={() => setSelectedEmployeeForDetails(null)}
+        />
+      )}
+
+      {showReportsModal && (
+        <ReportsExportModal
+          currentUser={currentUser}
+          branches={branches}
+          attendance={attendance}
+          siteVisits={siteVisits}
+          gatePasses={gatePasses}
+          leads={leads}
+          patrols={patrols}
+          companyName={companyName}
+          companyEmail={companyEmail}
+          companyPhone={companyPhone}
+          onClose={() => setShowReportsModal(false)}
         />
       )}
     </div>

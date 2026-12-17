@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Briefcase,
   MapPin,
@@ -20,6 +20,8 @@ import {
 } from '../types/hrms';
 import { CameraCaptureModal } from '../components/CameraCaptureModal';
 import {
+  exportAllSiteVisitsPdf,
+  exportCrmLeadsPdf,
   exportCsv,
   exportSiteVisitPdf,
   getCurrentGpsPosition,
@@ -110,6 +112,17 @@ export const CrmAndVisitsModule: React.FC<CrmAndVisitsModuleProps> = ({
   const [checkedMap, setCheckedMap] = useState<Record<string, boolean>>({});
   const [newChecklistLabel, setNewChecklistLabel] = useState('');
 
+  // Visit Report Filters
+  const [visitBranchFilter, setVisitBranchFilter] = useState('all');
+  const [visitFromDate, setVisitFromDate] = useState('');
+  const [visitToDate, setVisitToDate] = useState('');
+
+  // CRM Report Filters
+  const [crmBranchFilter, setCrmBranchFilter] = useState('all');
+  const [crmStageFilter, setCrmStageFilter] = useState<
+    'all' | CrmLead['stage']
+  >('all');
+
   useEffect(() => {
     setCheckedMap((prev) => {
       const next: Record<string, boolean> = {};
@@ -120,7 +133,31 @@ export const CrmAndVisitsModule: React.FC<CrmAndVisitsModuleProps> = ({
     });
   }, [visitChecklistItems]);
 
-  const branchMap = new Map(branches.map((b) => [b.id, b.name]));
+  const branchMap = useMemo(
+    () => new Map(branches.map((b) => [b.id, b.name])),
+    [branches]
+  );
+
+  const filteredSiteVisits = useMemo(() => {
+    return siteVisits.filter((v) => {
+      if (visitBranchFilter !== 'all' && v.branchId !== visitBranchFilter) {
+        return false;
+      }
+      if (visitFromDate && v.visitDate < visitFromDate) return false;
+      if (visitToDate && v.visitDate > visitToDate) return false;
+      return true;
+    });
+  }, [siteVisits, visitBranchFilter, visitFromDate, visitToDate]);
+
+  const filteredLeads = useMemo(() => {
+    return leads.filter((ld) => {
+      if (crmBranchFilter !== 'all' && ld.branchId !== crmBranchFilter) {
+        return false;
+      }
+      if (crmStageFilter !== 'all' && ld.stage !== crmStageFilter) return false;
+      return true;
+    });
+  }, [leads, crmBranchFilter, crmStageFilter]);
 
   const handleCreateLead = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -410,52 +447,101 @@ export const CrmAndVisitsModule: React.FC<CrmAndVisitsModuleProps> = ({
           <div
             className={`${
               isClient ? 'lg:col-span-12' : 'lg:col-span-7'
-            } rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6`}
+            } rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4`}
           >
-            <div className="flex items-center justify-between gap-3 mb-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                Recorded Site Visits & Reports ({siteVisits.length})
+                Recorded Site Visits &amp; Reports ({filteredSiteVisits.length})
               </h3>
-              {canDownload && siteVisits.length > 0 && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    exportCsv(
-                      'securise-site-visits.csv',
-                      [
-                        'Date',
-                        'Client',
-                        'Branch',
-                        'Agent',
-                        'GPS',
-                        'Discussion',
-                        'Action Items',
-                        'Checklist Verification',
-                      ],
-                      siteVisits.map((v) => [
-                        v.visitDate,
-                        v.clientName,
-                        branchMap.get(v.branchId) || v.branchId,
-                        v.agentName,
-                        `${v.lat ?? ''}, ${v.lng ?? ''}`,
-                        v.discussionPoints,
-                        v.actionItems || '',
-                        (v.checklistItems || [])
-                          .map((c) => `${c.label}: ${c.checked ? 'Yes' : 'No'}`)
-                          .join('; '),
-                      ])
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  Export CSV
-                </button>
+              {canDownload && filteredSiteVisits.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportCsv(
+                        'securise-site-visits.csv',
+                        [
+                          'Date',
+                          'Client',
+                          'Branch',
+                          'Agent',
+                          'GPS',
+                          'Discussion',
+                          'Action Items',
+                          'Checklist Verification',
+                        ],
+                        filteredSiteVisits.map((v) => [
+                          v.visitDate,
+                          v.clientName,
+                          branchMap.get(v.branchId) || v.branchId,
+                          v.agentName,
+                          `${v.lat ?? ''}, ${v.lng ?? ''}`,
+                          v.discussionPoints,
+                          v.actionItems || '',
+                          (v.checklistItems || [])
+                            .map((c) => `${c.label}: ${c.checked ? 'Yes' : 'No'}`)
+                            .join('; '),
+                        ])
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Export CSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportAllSiteVisitsPdf(
+                        filteredSiteVisits,
+                        branches,
+                        `${visitBranchFilter === 'all' ? 'All Branches' : branchMap.get(visitBranchFilter) || visitBranchFilter}${visitFromDate || visitToDate ? ` · ${visitFromDate || '...'} to ${visitToDate || '...'}` : ''}`,
+                        companyName,
+                        companyEmail,
+                        companyPhone
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Visit Report PDF
+                  </button>
+                </div>
               )}
             </div>
 
+            <div className="grid sm:grid-cols-3 gap-2.5 pb-3 border-b border-slate-100 dark:border-slate-800">
+              <select
+                value={visitBranchFilter}
+                onChange={(e) => setVisitBranchFilter(e.target.value)}
+                aria-label="Filter visits by branch"
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
+              >
+                <option value="all">All Branches</option>
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="date"
+                value={visitFromDate}
+                onChange={(e) => setVisitFromDate(e.target.value)}
+                aria-label="Visit report from date"
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
+              />
+              <input
+                type="date"
+                value={visitToDate}
+                onChange={(e) => setVisitToDate(e.target.value)}
+                aria-label="Visit report to date"
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
+              />
+            </div>
+
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {siteVisits.map((v) => (
+              {filteredSiteVisits.map((v) => (
                 <div key={v.id} className="py-4 space-y-2.5">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="flex items-start gap-3">
@@ -534,9 +620,11 @@ export const CrmAndVisitsModule: React.FC<CrmAndVisitsModuleProps> = ({
                   </div>
                 </div>
               ))}
-              {siteVisits.length === 0 && (
+              {filteredSiteVisits.length === 0 && (
                 <p className="py-10 text-center text-xs text-slate-500">
-                  No site visit reports logged yet.
+                  {siteVisits.length === 0
+                    ? 'No site visit reports logged yet.'
+                    : 'No site visits match selected filters.'}
                 </p>
               )}
             </div>
@@ -625,15 +713,105 @@ export const CrmAndVisitsModule: React.FC<CrmAndVisitsModuleProps> = ({
             </button>
           </form>
 
-          <div className="lg:col-span-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6">
-            <div className="flex items-center gap-2 mb-4">
-              <Briefcase className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                Active Sales & Client Pipeline ({leads.length})
-              </h3>
+          <div className="lg:col-span-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Briefcase className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                  Active Sales &amp; Client Pipeline ({filteredLeads.length})
+                </h3>
+              </div>
+              {canDownload && filteredLeads.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportCsv(
+                        `securise-crm-leads-${Date.now()}.csv`,
+                        [
+                          'Organization',
+                          'Decision Maker',
+                          'Branch',
+                          'Phone',
+                          'Email',
+                          'Stage',
+                          'Assignee',
+                          'Estimated Value (INR)',
+                          'Notes',
+                        ],
+                        filteredLeads.map((ld) => [
+                          ld.company,
+                          ld.clientName,
+                          branchMap.get(ld.branchId) || ld.branchId,
+                          ld.phone || '',
+                          ld.email || '',
+                          ld.stage,
+                          ld.assignedToName,
+                          ld.estimatedValue || 0,
+                          ld.notes || '',
+                        ])
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    Export CSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      exportCrmLeadsPdf(
+                        filteredLeads,
+                        branches,
+                        `${crmBranchFilter === 'all' ? 'All Branches' : branchMap.get(crmBranchFilter) || crmBranchFilter} · Stage: ${crmStageFilter.replace('_', ' ').toUpperCase()}`,
+                        companyName,
+                        companyEmail,
+                        companyPhone
+                      )
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    CRM Report PDF
+                  </button>
+                </div>
+              )}
             </div>
+
+            <div className="grid sm:grid-cols-2 gap-2.5 pb-3 border-b border-slate-100 dark:border-slate-800">
+              <select
+                value={crmBranchFilter}
+                onChange={(e) => setCrmBranchFilter(e.target.value)}
+                aria-label="Filter CRM leads by branch"
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
+              >
+                <option value="all">All Branches</option>
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={crmStageFilter}
+                onChange={(e) =>
+                  setCrmStageFilter(e.target.value as 'all' | CrmLead['stage'])
+                }
+                aria-label="Filter CRM leads by stage"
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
+              >
+                <option value="all">All Pipeline Stages</option>
+                <option value="new">New Lead</option>
+                <option value="contacted">Contacted</option>
+                <option value="site_survey">Site Survey</option>
+                <option value="proposal">Proposal Sent</option>
+                <option value="won">Won / Active Client</option>
+                <option value="lost">Lost</option>
+              </select>
+            </div>
+
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
-              {leads.map((ld) => (
+              {filteredLeads.map((ld) => (
                 <div
                   key={ld.id}
                   className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
@@ -664,9 +842,11 @@ export const CrmAndVisitsModule: React.FC<CrmAndVisitsModuleProps> = ({
                   </select>
                 </div>
               ))}
-              {leads.length === 0 && (
+              {filteredLeads.length === 0 && (
                 <p className="py-10 text-center text-xs text-slate-500">
-                  No CRM leads added yet.
+                  {leads.length === 0
+                    ? 'No CRM leads added yet.'
+                    : 'No CRM leads match selected filters.'}
                 </p>
               )}
             </div>
