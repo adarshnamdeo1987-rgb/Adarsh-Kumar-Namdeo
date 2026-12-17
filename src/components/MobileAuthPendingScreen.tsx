@@ -29,6 +29,9 @@ export const MobileAuthPendingScreen: React.FC<MobileAuthPendingScreenProps> = (
   onRefreshStatus,
   onSignOut,
 }) => {
+  const isDeactivated =
+    currentUser.status === 'inactive' ||
+    matchedOnboarding?.accountStatus === 'inactive';
   const stage1Done = Boolean(
     currentUser.preOnboardingDone ||
       matchedOnboarding?.preOnboardingDoneByManagement
@@ -55,22 +58,38 @@ export const MobileAuthPendingScreen: React.FC<MobileAuthPendingScreenProps> = (
               {companyName}
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Employee Mobile Application Authorization Gate
+              {isDeactivated
+                ? 'Employee Account Deactivated'
+                : 'Employee Mobile Application Authorization Gate'}
             </p>
           </div>
         </div>
 
-        <div className="rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/40 p-4 flex items-start gap-3">
-          <ShieldAlert className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-          <div className="text-xs text-amber-900 dark:text-amber-200 space-y-1">
-            <div className="font-semibold">
-              Mobile Application Access Pending Authorization
+        {isDeactivated ? (
+          <div className="rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 p-4 flex items-start gap-3">
+            <XCircle className="w-5 h-5 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
+            <div className="text-xs text-red-900 dark:text-red-200 space-y-1">
+              <div className="font-semibold">
+                Your Employee Access Has Been Deactivated
+              </div>
+              <p className="leading-relaxed">
+                HR or Super Admin has marked this employee profile as <strong>Inactive / Deactivated</strong>. Contact your branch supervisor or HR to re-activate your login access.
+              </p>
             </div>
-            <p className="leading-relaxed">
-              Employee mobile access is strictly locked until your 13-point Pre-Onboarding is completed by an authorized Management Team member and final approval is granted by HR or Super Admin.
-            </p>
           </div>
-        </div>
+        ) : (
+          <div className="rounded-xl border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/40 p-4 flex items-start gap-3">
+            <ShieldAlert className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div className="text-xs text-amber-900 dark:text-amber-200 space-y-1">
+              <div className="font-semibold">
+                Mobile Application Access Pending Authorization
+              </div>
+              <p className="leading-relaxed">
+                Employee mobile access is strictly locked until your 13-point Pre-Onboarding is completed by an authorized Management Team member and final approval is granted by HR or Super Admin.
+              </p>
+            </div>
+          </div>
+        )}
 
         <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 p-4 space-y-2 text-xs">
           <div className="flex justify-between gap-2">

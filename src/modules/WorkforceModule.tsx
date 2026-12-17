@@ -20,6 +20,13 @@ import {
   QrCode,
   Smartphone,
   Copy,
+  Mail,
+  MessageCircle,
+  Power,
+  Search,
+  UserCheck,
+  Users,
+  XCircle,
 } from 'lucide-react';
 import {
   Branch,
@@ -34,19 +41,25 @@ import {
 } from '../types/hrms';
 import {
   COMPANY_DEFAULT,
+  buildEmployeeSmsDispatchUrl,
+  buildEmployeeWhatsAppDispatchUrl,
+  buildOnboardingCredentialsText,
   calculateShiftHoursFromTimes,
   compressImageFileToDataUrl,
   createRecordId,
   exportIdCardPdf,
   exportJoiningFormPdf,
   exportNewEmployeeAppQrPdf,
+  generateJoiningCredentials,
   generateQrDataUrl,
   getAppInstallUrl,
+  resolveAppBaseUrl,
   resolveDirectApkLink,
 } from '../utils/helpers';
 import { CameraCaptureModal } from '../components/CameraCaptureModal';
 import { SignaturePad } from '../components/SignaturePad';
 import { AndroidApkInstallModal } from '../components/PWABanner';
+import { OnboardedEmployeeDetailsModal } from '../components/OnboardedEmployeeDetailsModal';
 
 interface WorkforceModuleProps {
   currentUser: UserAccount;
@@ -64,6 +77,16 @@ interface WorkforceModuleProps {
       'id' | 'status' | 'createdByUid' | 'createdAt' | 'updatedAt'
     >
   ) => Promise<OnboardingCandidate | null>;
+  onApproveOnboarding?: (
+    candidateId: string,
+    decision: 'approved' | 'declined',
+    joiningId?: string,
+    tempPass?: string
+  ) => Promise<void>;
+  onToggleOnboardingStatus?: (
+    candidateId: string,
+    nextStatus: 'active' | 'inactive'
+  ) => Promise<void>;
   onUpdateShiftStatus: (
     shiftId: string,
     status: ShiftSchedule['status']
@@ -87,7 +110,11 @@ interface WorkforceModuleProps {
   logoUrl?: string;
   appDownloadUrl?: string;
   apkDownloadUrl?: string;
-  initialSubTab?: 'onboarding' | 'directory' | 'shifts_tasks';
+  initialSubTab?:
+    | 'onboarding'
+    | 'onboarded_employees'
+    | 'directory'
+    | 'shifts_tasks';
 }
 
 const DOC_LABEL_PRESETS = [
@@ -110,6 +137,8 @@ export const WorkforceModule: React.FC<WorkforceModuleProps> = ({
   tasks,
   messages,
   onSubmitOnboarding,
+  onApproveOnboarding,
+  onToggleOnboardingStatus,
   onUpdateShiftStatus,
   onCreateTask,
   onUpdateTaskStatus,
@@ -123,7 +152,7 @@ export const WorkforceModule: React.FC<WorkforceModuleProps> = ({
   initialSubTab,
 }) => {
   const [subTab, setSubTab] = useState<
-    'onboarding' | 'directory' | 'shifts_tasks'
+    'onboarding' | 'onboarded_employees' | 'directory' | 'shifts_tasks'
   >(initialSubTab || 'onboarding');
 
   useEffect(() => {
@@ -135,7 +164,20 @@ export const WorkforceModule: React.FC<WorkforceModuleProps> = ({
   const [newEmpQrDataUrl, setNewEmpQrDataUrl] = useState('');
   const [copiedApkLink, setCopiedApkLink] = useState(false);
   const [showApkGuideModal, setShowApkGuideModal] = useState(false);
+  const [selectedEmployeeForDetails, setSelectedEmployeeForDetails] =
+    useState<OnboardingCandidate | null>(null);
+  const [empSearch, setEmpSearch] = useState('');
+  const [empStatusFilter, setEmpStatusFilter] = useState<
+    'all' | 'pending_approval' | 'active' | 'inactive' | 'declined'
+  >('all');
 
+  const canApproveAndManageStatus =
+    currentUser.role === 'admin' || currentUser.role === 'hr';
+
+  const portalUrl = useMemo(
+    () => resolveAppBaseUrl(appDownloadUrl),
+    [appDownloadUrl]
+  );
   const resolvedInstallUrl = useMemo(
     () => getAppInstallUrl(appDownloadUrl),
     [appDownloadUrl]
@@ -491,17 +533,75 @@ export const WorkforceModule: React.FC<WorkforceModuleProps> = ({
     }
   };
 
-  const buildWhatsAppLink = (c: OnboardingCandidate) => {
-    const cleanPhone = c.phone.replace(/[^0-9]/g, '');
-    const text = `Welcome to ${companyName}! Your onboarding is approved.\nJoining ID: ${c.generatedJoiningId}\nLogin ID: ${c.generatedJoiningId}\nPassword: ${c.generatedTempPass}\nInstall Mobile App: ${resolvedInstallUrl}`;
-    return `https://wa.me/${cleanPhone.length === 10 ? '91' + cleanPhone : cleanPhone}?text=${encodeURIComponent(text)}`;
-  };
+  const getDispatchPayload = (c: OnboardingCandidate) => ({
+    phone: c.phone,
+    companyName,
+    employeeName: c.fullName,
+    branchName: branchMap.get(c.branchId) || c.branchId,
+    joiningId: c.generatedJoiningId || '',
+    tempPass: c.generatedTempPass || '',
+    apkUrl: apkLinks.effectiveUrl,
+    portalUrl,
+  });
+
+  const buildWhatsAppLink = (c: OnboardingCandidate) =>
+    buildEmployeeWhatsAppDispatchUrl(getDispatchPayload(c));
+
+  const buildSmsLink = (c: OnboardingCandidate) =>
+    buildEmployeeSmsDispatchUrl(getDispatchPayload(c));
 
   const buildEmailLink = (c: OnboardingCandidate) => {
-    const subject = `${companyName} — Official Login Credentials & Mobile App Download (${c.generatedJoiningId})`;
-    const body = `Dear ${c.fullName},\n\nCongratulations! Your onboarding with ${companyName} has been approved.\n\nJoining / Login ID: ${c.generatedJoiningId}\nTemporary Password: ${c.generatedTempPass}\nAssigned Branch: ${branchMap.get(c.branchId) || c.branchId}\nJoining Date: ${c.joiningDate}\nInstall Mobile App Link: ${resolvedInstallUrl}\n\nRegards,\n${companyName} Operations (${companyEmail} | +91 ${companyPhone})`;
+    const subject = `${companyName} — Official Login Credentials & Android APK Link (${c.generatedJoiningId || 'Onboarding'})`;
+    const body = `${buildOnboardingCredentialsText(getDispatchPayload(c))}\n\nAssigned Branch: ${branchMap.get(c.branchId) || c.branchId}\nJoining Date: ${c.joiningDate || 'TBD'}\n\nRegards,\n${companyName} Operations (${companyEmail} | +91 ${companyPhone})`;
     return `mailto:${encodeURIComponent(c.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   };
+
+  const employeeStats = useMemo(() => {
+    const total = onboarding.length;
+    const pending = onboarding.filter(
+      (c) => c.status === 'pending_approval'
+    ).length;
+    const active = onboarding.filter(
+      (c) =>
+        c.status === 'approved' && (c.accountStatus || 'active') === 'active'
+    ).length;
+    const deactivated = onboarding.filter(
+      (c) => c.status === 'approved' && c.accountStatus === 'inactive'
+    ).length;
+    const declined = onboarding.filter((c) => c.status === 'declined').length;
+    return { total, pending, active, deactivated, declined };
+  }, [onboarding]);
+
+  const filteredOnboardedEmployees = useMemo(() => {
+    const q = empSearch.trim().toLowerCase();
+    return onboarding.filter((c) => {
+      const effectiveStatus =
+        c.status === 'approved'
+          ? c.accountStatus || 'active'
+          : c.status === 'declined'
+          ? 'declined'
+          : 'pending_approval';
+      if (empStatusFilter !== 'all' && effectiveStatus !== empStatusFilter) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        c.fullName.toLowerCase().includes(q) ||
+        c.phone.toLowerCase().includes(q) ||
+        c.email.toLowerCase().includes(q) ||
+        (c.generatedJoiningId || '').toLowerCase().includes(q) ||
+        c.designation.toLowerCase().includes(q)
+      );
+    });
+  }, [onboarding, empSearch, empStatusFilter]);
+
+  const activeDetailsCandidate = useMemo(() => {
+    if (!selectedEmployeeForDetails) return null;
+    return (
+      onboarding.find((c) => c.id === selectedEmployeeForDetails.id) ||
+      selectedEmployeeForDetails
+    );
+  }, [onboarding, selectedEmployeeForDetails]);
 
   return (
     <div className="space-y-6">
@@ -511,14 +611,18 @@ export const WorkforceModule: React.FC<WorkforceModuleProps> = ({
             Workforce, Onboarding & Shift Operations
           </h2>
           <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Pre-onboarding approvals with automated WhatsApp/Email login dispatch, QR ID cards, direct messaging, shifts & tasks.
+            Pre-onboarding intake, employee details & active/deactivate lifecycle with WhatsApp & SMS APK + login dispatch.
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
+        <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-900 border border-slate-200 dark:border-slate-800">
           {(
             [
               { id: 'onboarding', label: 'Pre-Onboarding' },
+              {
+                id: 'onboarded_employees',
+                label: `Onboarded Employees (${onboarding.length})`,
+              },
               { id: 'directory', label: 'Directory & IDs' },
               { id: 'shifts_tasks', label: 'Shifts & Tasks' },
             ] as const
@@ -1507,13 +1611,21 @@ export const WorkforceModule: React.FC<WorkforceModuleProps> = ({
                       <div className="flex flex-wrap items-center gap-2">
                         <button
                           type="button"
+                          onClick={() => setSelectedEmployeeForDetails(c)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-blue-300 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 px-2.5 py-1.5 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          Details & Actions
+                        </button>
+
+                        <button
+                          type="button"
                           onClick={() =>
                             setExpandedCandidateId(isExpanded ? null : c.id)
                           }
                           className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                         >
-                          <Eye className="w-3.5 h-3.5" />
-                          {isExpanded ? 'Hide Details' : 'View Full Dossier'}
+                          {isExpanded ? 'Hide Inline' : 'Inline Summary'}
                         </button>
 
                         <button
@@ -1530,14 +1642,71 @@ export const WorkforceModule: React.FC<WorkforceModuleProps> = ({
                           className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
                         >
                           <FileText className="w-3.5 h-3.5" />
-                          Complete Employee PDF
+                          Employee PDF
                         </button>
 
-                        {c.status === 'pending_approval' && (
+                        {c.status === 'pending_approval' &&
+                        canApproveAndManageStatus &&
+                        onApproveOnboarding ? (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const creds = generateJoiningCredentials();
+                                onApproveOnboarding(
+                                  c.id,
+                                  'approved',
+                                  creds.joiningId,
+                                  creds.tempPass
+                                );
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              Approve & Activate
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onApproveOnboarding(c.id, 'declined')
+                              }
+                              className="inline-flex items-center gap-1 rounded-lg border border-red-300 dark:border-red-800 px-2.5 py-1.5 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950"
+                            >
+                              <XCircle className="w-3.5 h-3.5" />
+                              Decline
+                            </button>
+                          </>
+                        ) : c.status === 'pending_approval' ? (
                           <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                            Pending HR / Super Admin Approval in Dashboard
+                            Pending HR / Super Admin Approval
                           </span>
-                        )}
+                        ) : null}
+
+                        {c.status === 'approved' &&
+                          canApproveAndManageStatus &&
+                          onToggleOnboardingStatus && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onToggleOnboardingStatus(
+                                  c.id,
+                                  (c.accountStatus || 'active') === 'active'
+                                    ? 'inactive'
+                                    : 'active'
+                                )
+                              }
+                              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
+                                (c.accountStatus || 'active') === 'active'
+                                  ? 'border border-red-300 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950'
+                                  : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                              }`}
+                            >
+                              <Power className="w-3.5 h-3.5" />
+                              {(c.accountStatus || 'active') === 'active'
+                                ? 'Deactivate'
+                                : 'Activate'}
+                            </button>
+                          )}
                       </div>
                     </div>
 
@@ -1703,15 +1872,22 @@ export const WorkforceModule: React.FC<WorkforceModuleProps> = ({
                             rel="noreferrer"
                             className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-700 whitespace-nowrap"
                           >
-                            <Send className="w-3.5 h-3.5" />
-                            Send via WhatsApp
+                            <MessageCircle className="w-3.5 h-3.5" />
+                            Send APK + Login (WhatsApp)
+                          </a>
+                          <a
+                            href={buildSmsLink(c)}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-slate-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-slate-800 whitespace-nowrap"
+                          >
+                            <MessageSquare className="w-3.5 h-3.5" />
+                            Send APK + Login (Message)
                           </a>
                           <a
                             href={buildEmailLink(c)}
                             className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 whitespace-nowrap"
                           >
                             <Send className="w-3.5 h-3.5" />
-                            Send via Email
+                            Email
                           </a>
                         </div>
                       </div>
@@ -1762,6 +1938,351 @@ export const WorkforceModule: React.FC<WorkforceModuleProps> = ({
           }}
           onClose={() => setCaptureTarget(null)}
         />
+      )}
+
+      {/* TAB 1B: ONBOARDED EMPLOYEES — DETAILS VIEW, APPROVAL, ACTIVE / DEACTIVATE & DIRECT WHATSAPP/SMS APK+LOGIN DISPATCH */}
+      {subTab === 'onboarded_employees' && (
+        <div className="space-y-5">
+          {/* Summary Stats Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                <span>Total Onboarded</span>
+                <Users className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              </div>
+              <p className="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
+                {employeeStats.total}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                <span>Pending Approval</span>
+                <UserCheck className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+              </div>
+              <p className="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
+                {employeeStats.pending}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                <span>Active Staff</span>
+                <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              </div>
+              <p className="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
+                {employeeStats.active}
+              </p>
+            </div>
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4">
+              <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+                <span>Deactivated</span>
+                <Power className="w-4 h-4 text-red-600 dark:text-red-400" />
+              </div>
+              <p className="mt-1.5 text-2xl font-bold text-slate-900 dark:text-white tabular-nums">
+                {employeeStats.deactivated + employeeStats.declined}
+              </p>
+            </div>
+          </div>
+
+          {/* Search & Status Filters */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="relative flex-1 max-w-md">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+              <input
+                type="text"
+                value={empSearch}
+                onChange={(e) => setEmpSearch(e.target.value)}
+                placeholder="Search by name, mobile no., Login ID, or designation..."
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 pl-9 pr-3 py-2 text-xs text-slate-900 dark:text-white"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
+              {(
+                [
+                  { id: 'all', label: `All (${employeeStats.total})` },
+                  {
+                    id: 'pending_approval',
+                    label: `Pending (${employeeStats.pending})`,
+                  },
+                  { id: 'active', label: `Active (${employeeStats.active})` },
+                  {
+                    id: 'inactive',
+                    label: `Deactivated (${employeeStats.deactivated})`,
+                  },
+                  {
+                    id: 'declined',
+                    label: `Declined (${employeeStats.declined})`,
+                  },
+                ] as const
+              ).map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setEmpStatusFilter(f.id)}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                    empStatusFilter === f.id
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm'
+                      : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Onboarded Employees Roster */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 divide-y divide-slate-100 dark:divide-slate-800">
+            {filteredOnboardedEmployees.length === 0 ? (
+              <div className="py-12 text-center space-y-2">
+                <p className="text-sm font-medium text-slate-700 dark:text-slate-300">
+                  No matching onboarded employees found.
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Add new staff in Pre-Onboarding or adjust your search/filter above.
+                </p>
+              </div>
+            ) : (
+              filteredOnboardedEmployees.map((c) => {
+                const isApproved = c.status === 'approved';
+                const isDeclined = c.status === 'declined';
+                const isEmployeeActive =
+                  isApproved && (c.accountStatus || 'active') === 'active';
+                const hasCreds = Boolean(
+                  c.generatedJoiningId && c.generatedTempPass
+                );
+                const candBranch = branchMap.get(c.branchId) || c.branchId;
+
+                return (
+                  <div
+                    key={c.id}
+                    className="p-4 sm:p-5 flex flex-col gap-3.5"
+                  >
+                    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                      <div className="flex items-start gap-3.5 min-w-0">
+                        <img
+                          src={
+                            c.employeePhotoUrl ||
+                            '/src/assets/images/avatar_field_officer_1797268416156.jpg'
+                          }
+                          alt={c.fullName}
+                          className="w-12 h-12 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                          referrerPolicy="no-referrer"
+                        />
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                              {c.fullName}
+                            </h4>
+                            <span
+                              className={`rounded-md px-2 py-0.5 text-[11px] font-semibold capitalize ${
+                                isApproved
+                                  ? 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
+                                  : isDeclined
+                                  ? 'bg-red-100 text-red-700 dark:bg-red-950 dark:text-red-300'
+                                  : 'bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300'
+                              }`}
+                            >
+                              {c.status.replace('_', ' ')}
+                            </span>
+                            {isApproved && (
+                              <span
+                                className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                                  isEmployeeActive
+                                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                                    : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                }`}
+                              >
+                                {isEmployeeActive ? 'Active' : 'Deactivated'}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-xs text-slate-600 dark:text-slate-300">
+                            {c.designation} · {c.department} · {candBranch}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                            <span>Mobile: {c.phone}</span>
+                            <span>Email: {c.email}</span>
+                            <span>Joining: {c.joiningDate || 'TBD'}</span>
+                            {hasCreds && (
+                              <span className="font-mono text-slate-700 dark:text-slate-200">
+                                ID: <strong>{c.generatedJoiningId}</strong> · Pass:{' '}
+                                <strong>{c.generatedTempPass}</strong>
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedEmployeeForDetails(c)}
+                          className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-blue-300 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 px-3 py-1.5 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          View Details
+                        </button>
+
+                        {canApproveAndManageStatus &&
+                          (!isApproved || isDeclined) &&
+                          onApproveOnboarding && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const creds = hasCreds
+                                  ? {
+                                      joiningId: c.generatedJoiningId!,
+                                      tempPass: c.generatedTempPass!,
+                                    }
+                                  : generateJoiningCredentials();
+                                onApproveOnboarding(
+                                  c.id,
+                                  'approved',
+                                  creds.joiningId,
+                                  creds.tempPass
+                                );
+                              }}
+                              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              {isDeclined ? 'Re-Approve' : 'Approve & Activate'}
+                            </button>
+                          )}
+
+                        {canApproveAndManageStatus &&
+                          c.status === 'pending_approval' &&
+                          onApproveOnboarding && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onApproveOnboarding(c.id, 'declined')
+                              }
+                              className="min-h-[38px] inline-flex items-center gap-1.5 rounded-lg border border-red-300 dark:border-red-800 px-3 py-1.5 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950"
+                            >
+                              <XCircle className="w-3.5 h-3.5" />
+                              Decline
+                            </button>
+                          )}
+
+                        {canApproveAndManageStatus &&
+                          isApproved &&
+                          onToggleOnboardingStatus && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onToggleOnboardingStatus(
+                                  c.id,
+                                  isEmployeeActive ? 'inactive' : 'active'
+                                )
+                              }
+                              className={`min-h-[38px] inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold ${
+                                isEmployeeActive
+                                  ? 'border border-red-300 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950'
+                                  : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                              }`}
+                            >
+                              <Power className="w-3.5 h-3.5" />
+                              {isEmployeeActive ? 'Deactivate' : 'Activate'}
+                            </button>
+                          )}
+                      </div>
+                    </div>
+
+                    {/* Direct Send APK Link + Login ID & Password to Employee's Provided Mobile Number */}
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/60 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                        {hasCreds ? (
+                          <span>
+                            Send APK Link + Login ID (
+                            <strong className="font-mono">
+                              {c.generatedJoiningId}
+                            </strong>
+                            ) & Password (
+                            <strong className="font-mono">
+                              {c.generatedTempPass}
+                            </strong>
+                            ) directly to <strong>{c.phone}</strong>
+                          </span>
+                        ) : (
+                          <span>
+                            Approve to generate Login ID & Password before sending credentials to <strong>{c.phone}</strong>
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        {hasCreds && (
+                          <>
+                            <a
+                              href={buildWhatsAppLink(c)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 whitespace-nowrap"
+                            >
+                              <MessageCircle className="w-3.5 h-3.5" />
+                              WhatsApp (APK + Login)
+                            </a>
+                            <a
+                              href={buildSmsLink(c)}
+                              className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 dark:hover:bg-blue-700 whitespace-nowrap"
+                            >
+                              <MessageSquare className="w-3.5 h-3.5" />
+                              Message / SMS (APK + Login)
+                            </a>
+                            <a
+                              href={buildEmailLink(c)}
+                              className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                            >
+                              <Mail className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                              Email
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                exportNewEmployeeAppQrPdf({
+                                  installUrl: apkLinks.effectiveUrl,
+                                  logoUrl:
+                                    logoUrl || COMPANY_DEFAULT.defaultLogo,
+                                  companyName,
+                                  companyEmail,
+                                  companyPhone,
+                                  employeeName: c.fullName,
+                                  joiningId: c.generatedJoiningId,
+                                  tempPass: c.generatedTempPass,
+                                  branchName: candBranch,
+                                })
+                              }
+                              className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                            >
+                              <QrCode className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
+                              QR + Login PDF
+                            </button>
+                          </>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            exportJoiningFormPdf(
+                              c,
+                              candBranch,
+                              companyName,
+                              companyEmail,
+                              companyPhone
+                            )
+                          }
+                          className="min-h-[36px] inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          Employee PDF
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
       )}
 
       {/* TAB 2: DIRECTORY, QR ID CARDS, MESSAGING & EMERGENCY BROADCAST */}
@@ -2141,6 +2662,26 @@ export const WorkforceModule: React.FC<WorkforceModuleProps> = ({
           companyName={companyName}
           logoUrl={logoUrl}
           onClose={() => setShowApkGuideModal(false)}
+        />
+      )}
+
+      {activeDetailsCandidate && (
+        <OnboardedEmployeeDetailsModal
+          candidate={activeDetailsCandidate}
+          branchName={
+            branchMap.get(activeDetailsCandidate.branchId) ||
+            activeDetailsCandidate.branchId
+          }
+          companyName={companyName}
+          companyEmail={companyEmail}
+          companyPhone={companyPhone}
+          logoUrl={logoUrl}
+          appDownloadUrl={appDownloadUrl}
+          apkDownloadUrl={apkDownloadUrl}
+          canApproveAndManageStatus={canApproveAndManageStatus}
+          onApproveOnboarding={onApproveOnboarding}
+          onToggleActiveStatus={onToggleOnboardingStatus}
+          onClose={() => setSelectedEmployeeForDetails(null)}
         />
       )}
     </div>

@@ -28,6 +28,9 @@ import {
   ExternalLink,
   KeyRound,
   ScanLine,
+  MessageCircle,
+  MessageSquare,
+  Power,
 } from 'lucide-react';
 import {
   ActiveTab,
@@ -45,16 +48,21 @@ import {
 } from '../types/hrms';
 import {
   COMPANY_DEFAULT,
+  buildEmployeeSmsDispatchUrl,
+  buildEmployeeWhatsAppDispatchUrl,
+  buildOnboardingCredentialsText,
   exportJoiningFormPdf,
   exportNewEmployeeAppQrPdf,
   generateJoiningCredentials,
   generateQrDataUrl,
   getAdminLoginUrl,
   getAppInstallUrl,
+  resolveAppBaseUrl,
   resolveDirectApkLink,
 } from '../utils/helpers';
 import { CameraCaptureModal } from '../components/CameraCaptureModal';
 import { AndroidApkInstallModal } from '../components/PWABanner';
+import { OnboardedEmployeeDetailsModal } from '../components/OnboardedEmployeeDetailsModal';
 
 interface DashboardModuleProps {
   currentUser: UserAccount;
@@ -75,6 +83,10 @@ interface DashboardModuleProps {
     decision: 'approved' | 'declined',
     joiningId?: string,
     tempPass?: string
+  ) => Promise<void>;
+  onToggleOnboardingStatus?: (
+    candidateId: string,
+    nextStatus: 'active' | 'inactive'
   ) => Promise<void>;
   onUpdateGatePassStatus: (
     passId: string,
@@ -122,6 +134,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   focusedGatePassId,
   onClearFocusedGatePass,
   onApproveOnboarding,
+  onToggleOnboardingStatus,
   onUpdateGatePassStatus,
   onDecideLoan,
   onDecideLeave,
@@ -140,6 +153,8 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   const [expandedCandidateId, setExpandedCandidateId] = useState<string | null>(
     null
   );
+  const [selectedEmployeeForDetails, setSelectedEmployeeForDetails] =
+    useState<OnboardingCandidate | null>(null);
   const [gateDeclineReasons, setGateDeclineReasons] = useState<
     Record<string, string>
   >({});
@@ -153,6 +168,10 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   const [showApkGuideModal, setShowApkGuideModal] = useState(false);
 
   const resolvedLogo = logoUrl || COMPANY_DEFAULT.defaultLogo;
+  const portalUrl = useMemo(
+    () => resolveAppBaseUrl(appDownloadUrl),
+    [appDownloadUrl]
+  );
   const resolvedAppInstallUrl = useMemo(
     () => getAppInstallUrl(appDownloadUrl),
     [appDownloadUrl]
@@ -254,17 +273,36 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
     [branches]
   );
 
-  const buildWhatsAppLink = (c: OnboardingCandidate) => {
-    const cleanPhone = c.phone.replace(/[^0-9]/g, '');
-    const text = `Welcome to ${companyName}! Your onboarding is approved & your Mobile App access is now active.\nJoining ID: ${c.generatedJoiningId}\nLogin ID: ${c.generatedJoiningId}\nPassword: ${c.generatedTempPass}\nPortal: ${window.location.origin}`;
-    return `https://wa.me/${cleanPhone.length === 10 ? '91' + cleanPhone : cleanPhone}?text=${encodeURIComponent(text)}`;
-  };
+  const getDispatchPayload = (c: OnboardingCandidate) => ({
+    phone: c.phone,
+    companyName,
+    employeeName: c.fullName,
+    branchName: branchMap.get(c.branchId) || c.branchId,
+    joiningId: c.generatedJoiningId || '',
+    tempPass: c.generatedTempPass || '',
+    apkUrl: apkLinks.effectiveUrl,
+    portalUrl,
+  });
+
+  const buildWhatsAppLink = (c: OnboardingCandidate) =>
+    buildEmployeeWhatsAppDispatchUrl(getDispatchPayload(c));
+
+  const buildSmsLink = (c: OnboardingCandidate) =>
+    buildEmployeeSmsDispatchUrl(getDispatchPayload(c));
 
   const buildEmailLink = (c: OnboardingCandidate) => {
-    const subject = `${companyName} — Official Login Credentials & Mobile App Authorization (${c.generatedJoiningId})`;
-    const body = `Dear ${c.fullName},\n\nCongratulations! Your onboarding with ${companyName} has received final approval from HR / Super Admin and your mobile application access is now authorized.\n\nJoining / Login ID: ${c.generatedJoiningId}\nTemporary Password: ${c.generatedTempPass}\nAssigned Branch: ${branchMap.get(c.branchId) || c.branchId}\nJoining Date: ${c.joiningDate}\nPortal URL: ${window.location.origin}\n\nRegards,\n${companyName} Operations (${companyEmail} | +91 ${companyPhone})`;
+    const subject = `${companyName} — Official Login Credentials & Android APK Link (${c.generatedJoiningId || 'Onboarding'})`;
+    const body = `${buildOnboardingCredentialsText(getDispatchPayload(c))}\n\nAssigned Branch: ${branchMap.get(c.branchId) || c.branchId}\nJoining Date: ${c.joiningDate || 'TBD'}\n\nRegards,\n${companyName} Operations (${companyEmail} | +91 ${companyPhone})`;
     return `mailto:${encodeURIComponent(c.email)}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
   };
+
+  const activeDetailsCandidate = useMemo(() => {
+    if (!selectedEmployeeForDetails) return null;
+    return (
+      onboarding.find((c) => c.id === selectedEmployeeForDetails.id) ||
+      selectedEmployeeForDetails
+    );
+  }, [onboarding, selectedEmployeeForDetails]);
 
   return (
     <div className="space-y-8">
@@ -829,13 +867,20 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                           <div className="flex flex-wrap items-center gap-2 shrink-0">
                             <button
                               type="button"
+                              onClick={() => setSelectedEmployeeForDetails(c)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-blue-300 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 px-2.5 py-1.5 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/50"
+                            >
+                              <Eye className="w-3.5 h-3.5" />
+                              View Details
+                            </button>
+                            <button
+                              type="button"
                               onClick={() =>
                                 setExpandedCandidateId(isExpanded ? null : c.id)
                               }
                               className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
                             >
-                              <Eye className="w-3.5 h-3.5" />
-                              {isExpanded ? 'Hide Dossier' : 'Inspect Dossier'}
+                              {isExpanded ? 'Hide Inline' : 'Inline Summary'}
                             </button>
                             <button
                               type="button"
@@ -940,49 +985,120 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                 </div>
               )}
 
-              {/* Recently Final-Approved Onboarding Credential Dispatch */}
+              {/* Recently Final-Approved Onboarding Credential Dispatch & Active/Deactivate */}
               {approvedOnboardingRecent.length > 0 && (
-                <div className="rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/40 dark:bg-emerald-950/20 p-4 space-y-2">
-                  <div className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
-                    Recently Authorized Mobile App Accounts & Credential Dispatch
+                <div className="rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/40 dark:bg-emerald-950/20 p-4 space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                      Onboarded Employees — Quick Active/Deactivate & APK + Credential Dispatch
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('workforce')}
+                      className="text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                    >
+                      Open All Onboarded Staff
+                    </button>
                   </div>
                   <div className="divide-y divide-emerald-100 dark:divide-emerald-900/50">
-                    {approvedOnboardingRecent.map((c) => (
-                      <div
-                        key={c.id}
-                        className="py-2 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs"
-                      >
-                        <div className="text-slate-800 dark:text-slate-200">
-                          <strong>{c.fullName}</strong> · ID:{' '}
-                          <span className="font-mono">{c.generatedJoiningId}</span> · Pass:{' '}
-                          <span className="font-mono">{c.generatedTempPass}</span>
-                          {c.finalApprovedByName && (
-                            <span className="text-slate-500 dark:text-slate-400">
-                              {' '}
-                              · Approved by {c.finalApprovedByName} ({c.finalApprovedByRole?.toUpperCase()})
-                            </span>
-                          )}
+                    {approvedOnboardingRecent.map((c) => {
+                      const isEmployeeActive =
+                        (c.accountStatus || 'active') === 'active';
+                      return (
+                        <div
+                          key={c.id}
+                          className="py-2.5 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 text-xs"
+                        >
+                          <div className="text-slate-800 dark:text-slate-200 space-y-0.5">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <strong>{c.fullName}</strong>
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                  isEmployeeActive
+                                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                                    : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                }`}
+                              >
+                                {isEmployeeActive ? 'Active' : 'Deactivated'}
+                              </span>
+                              <span className="text-slate-500 dark:text-slate-400">
+                                {c.phone}
+                              </span>
+                            </div>
+                            <div>
+                              ID:{' '}
+                              <span className="font-mono font-semibold">
+                                {c.generatedJoiningId}
+                              </span>{' '}
+                              · Pass:{' '}
+                              <span className="font-mono font-semibold">
+                                {c.generatedTempPass}
+                              </span>
+                              {c.finalApprovedByName && (
+                                <span className="text-slate-500 dark:text-slate-400">
+                                  {' '}
+                                  · Approved by {c.finalApprovedByName} (
+                                  {c.finalApprovedByRole?.toUpperCase()})
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => setSelectedEmployeeForDetails(c)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                            >
+                              <Eye className="w-3 h-3" />
+                              Details
+                            </button>
+                            {canFinalApproveOnboarding &&
+                              onToggleOnboardingStatus && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onToggleOnboardingStatus(
+                                      c.id,
+                                      isEmployeeActive ? 'inactive' : 'active'
+                                    )
+                                  }
+                                  className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold ${
+                                    isEmployeeActive
+                                      ? 'border border-red-300 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950'
+                                      : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                                  }`}
+                                >
+                                  <Power className="w-3 h-3" />
+                                  {isEmployeeActive ? 'Deactivate' : 'Activate'}
+                                </button>
+                              )}
+                            <a
+                              href={buildWhatsAppLink(c)}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-700"
+                            >
+                              <MessageCircle className="w-3 h-3" />
+                              WhatsApp
+                            </a>
+                            <a
+                              href={buildSmsLink(c)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-slate-900 dark:bg-slate-700 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-slate-800"
+                            >
+                              <MessageSquare className="w-3 h-3" />
+                              Message
+                            </a>
+                            <a
+                              href={buildEmailLink(c)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-blue-700"
+                            >
+                              <Send className="w-3 h-3" />
+                              Email
+                            </a>
+                          </div>
                         </div>
-                        <div className="flex flex-wrap items-center gap-2 shrink-0">
-                          <a
-                            href={buildWhatsAppLink(c)}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-700"
-                          >
-                            <Send className="w-3 h-3" />
-                            WhatsApp
-                          </a>
-                          <a
-                            href={buildEmailLink(c)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-blue-700"
-                          >
-                            <Send className="w-3 h-3" />
-                            Email
-                          </a>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               )}
@@ -1333,6 +1449,26 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
           companyName={companyName}
           logoUrl={resolvedLogo}
           onClose={() => setShowApkGuideModal(false)}
+        />
+      )}
+
+      {activeDetailsCandidate && (
+        <OnboardedEmployeeDetailsModal
+          candidate={activeDetailsCandidate}
+          branchName={
+            branchMap.get(activeDetailsCandidate.branchId) ||
+            activeDetailsCandidate.branchId
+          }
+          companyName={companyName}
+          companyEmail={companyEmail}
+          companyPhone={companyPhone}
+          logoUrl={resolvedLogo}
+          appDownloadUrl={appDownloadUrl}
+          apkDownloadUrl={apkDownloadUrl}
+          canApproveAndManageStatus={canFinalApproveOnboarding}
+          onApproveOnboarding={onApproveOnboarding}
+          onToggleActiveStatus={onToggleOnboardingStatus}
+          onClose={() => setSelectedEmployeeForDetails(null)}
         />
       )}
     </div>

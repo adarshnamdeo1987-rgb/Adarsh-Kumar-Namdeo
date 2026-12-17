@@ -25,6 +25,7 @@ import {
   ExternalLink,
   Send,
   ScanLine,
+  Power,
 } from 'lucide-react';
 import {
   Branch,
@@ -75,6 +76,10 @@ interface AdminAndSettingsModuleProps {
     role: UserRole,
     permissions: PermissionKey[],
     mobileAppAuthorized?: boolean
+  ) => Promise<void>;
+  onToggleUserActiveStatus?: (
+    targetUid: string,
+    nextStatus: 'active' | 'inactive'
   ) => Promise<void>;
   onAssignDutyHours: (staffUid: string, dutyHours: number) => Promise<void>;
   onCreateBranch: (
@@ -130,6 +135,7 @@ export const AdminAndSettingsModule: React.FC<AdminAndSettingsModuleProps> = ({
   onboarding,
   onSaveSettings,
   onUpdateUserRbac,
+  onToggleUserActiveStatus,
   onAssignDutyHours,
   onCreateBranch,
   onUpdateBranchRadius,
@@ -549,6 +555,15 @@ export const AdminAndSettingsModule: React.FC<AdminAndSettingsModuleProps> = ({
                         <span className="text-sm font-semibold text-slate-900 dark:text-white">
                           {u.name} ({u.empCode})
                         </span>
+                        <span
+                          className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                            u.status === 'inactive'
+                              ? 'bg-red-100 text-red-700 dark:bg-red-950/70 dark:text-red-300'
+                              : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
+                          }`}
+                        >
+                          {u.status === 'inactive' ? 'Deactivated' : 'Active'}
+                        </span>
                         {isFieldRole && (
                           <span
                             className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold ${
@@ -640,6 +655,26 @@ export const AdminAndSettingsModule: React.FC<AdminAndSettingsModuleProps> = ({
                           {u.mobileAppAuthorized
                             ? 'Revoke Mobile Access'
                             : 'Authorize Mobile Access'}
+                        </button>
+                      )}
+
+                      {onToggleUserActiveStatus && u.uid !== currentUser.uid && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onToggleUserActiveStatus(
+                              u.uid,
+                              u.status === 'inactive' ? 'active' : 'inactive'
+                            )
+                          }
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-semibold ${
+                            u.status === 'inactive'
+                              ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                              : 'border border-red-300 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950'
+                          }`}
+                        >
+                          <Power className="w-3.5 h-3.5" />
+                          {u.status === 'inactive' ? 'Activate' : 'Deactivate'}
                         </button>
                       )}
 

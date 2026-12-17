@@ -24,6 +24,11 @@ import {
   Download,
   FileText,
   Send,
+  Eye,
+  MessageCircle,
+  MessageSquare,
+  Power,
+  UserCheck,
 } from 'lucide-react';
 import {
   ActiveTab,
@@ -41,6 +46,8 @@ import {
 } from '../types/hrms';
 import {
   COMPANY_DEFAULT,
+  buildEmployeeSmsDispatchUrl,
+  buildEmployeeWhatsAppDispatchUrl,
   exportNewEmployeeAppQrPdf,
   formatDurationHMS,
   formatMinutesAsHm,
@@ -48,10 +55,12 @@ import {
   generateQrDataUrl,
   getAdminLoginUrl,
   getAppInstallUrl,
+  resolveAppBaseUrl,
   resolveDirectApkLink,
 } from '../utils/helpers';
 import { CameraCaptureModal } from './CameraCaptureModal';
 import { AndroidApkInstallModal } from './PWABanner';
+import { OnboardedEmployeeDetailsModal } from './OnboardedEmployeeDetailsModal';
 
 export interface MobileHomeDashboardProps {
   currentUser: UserAccount;
@@ -90,6 +99,10 @@ export interface MobileHomeDashboardProps {
     decision: 'approved' | 'declined',
     joiningId?: string,
     tempPass?: string
+  ) => Promise<void>;
+  onToggleOnboardingStatus?: (
+    candidateId: string,
+    nextStatus: 'active' | 'inactive'
   ) => Promise<void>;
   onUpdateGatePassStatus: (
     passId: string,
@@ -585,6 +598,7 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
   appDownloadUrl,
   apkDownloadUrl,
   onApproveOnboarding,
+  onToggleOnboardingStatus,
   onUpdateGatePassStatus,
   onDecideLoan,
   onDecideLeave,
@@ -605,7 +619,13 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
   const [qrScanError, setQrScanError] = useState('');
   const [lastSyncedAt, setLastSyncedAt] = useState<string>('');
   const [showApkGuideModal, setShowApkGuideModal] = useState(false);
+  const [selectedEmployeeForDetails, setSelectedEmployeeForDetails] =
+    useState<OnboardingCandidate | null>(null);
 
+  const portalUrl = useMemo(
+    () => resolveAppBaseUrl(appDownloadUrl),
+    [appDownloadUrl]
+  );
   const resolvedInstallUrl = useMemo(
     () => getAppInstallUrl(appDownloadUrl),
     [appDownloadUrl]
@@ -786,6 +806,36 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
     () => new Map(branches.map((b) => [b.id, b.name])),
     [branches]
   );
+
+  const approvedOnboardingRecent = useMemo(
+    () => onboarding.filter((o) => o.status === 'approved').slice(0, 6),
+    [onboarding]
+  );
+
+  const activeDetailsCandidate = useMemo(() => {
+    if (!selectedEmployeeForDetails) return null;
+    return (
+      onboarding.find((c) => c.id === selectedEmployeeForDetails.id) ||
+      selectedEmployeeForDetails
+    );
+  }, [onboarding, selectedEmployeeForDetails]);
+
+  const buildEmployeeDispatchUrls = (c: OnboardingCandidate) => {
+    const payload = {
+      phone: c.phone,
+      companyName,
+      employeeName: c.fullName,
+      branchName: branchMap.get(c.branchId) || c.branchId,
+      joiningId: c.generatedJoiningId || '',
+      tempPass: c.generatedTempPass || '',
+      apkUrl: apkLinks.effectiveUrl,
+      portalUrl,
+    };
+    return {
+      whatsappUrl: buildEmployeeWhatsAppDispatchUrl(payload),
+      smsUrl: buildEmployeeSmsDispatchUrl(payload),
+    };
+  };
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -1260,14 +1310,26 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
             <span className="truncate">Payslips & Compliance</span>
           </button>
           {!isClient && (
-            <button
-              type="button"
-              onClick={() => onNavigateSubTab('workforce', 'onboarding')}
-              className="min-h-[44px] flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-800 px-3 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
-            >
-              <Users className="w-4 h-4 text-red-500 shrink-0" />
-              <span className="truncate">Onboarding & Staff</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => onNavigateSubTab('workforce', 'onboarding')}
+                className="min-h-[44px] flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-800 px-3 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                <Users className="w-4 h-4 text-red-500 shrink-0" />
+                <span className="truncate">Pre-Onboarding</span>
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  onNavigateSubTab('workforce', 'onboarded_employees')
+                }
+                className="min-h-[44px] flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-800 px-3 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+              >
+                <UserCheck className="w-4 h-4 text-red-500 shrink-0" />
+                <span className="truncate">Onboarded Staff</span>
+              </button>
+            </>
           )}
           <button
             type="button"
@@ -1331,7 +1393,8 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
-              {totalPendingApprovals === 0 ? (
+              {totalPendingApprovals === 0 &&
+              (isClient || approvedOnboardingRecent.length === 0) ? (
                 <p className="py-8 text-center text-slate-500 dark:text-slate-400">
                   No pending onboarding, gate pass, leave, or loan requests.
                 </p>
@@ -1341,7 +1404,7 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
                     pendingOnboarding.map((c) => (
                       <div
                         key={c.id}
-                        className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-2"
+                        className="rounded-xl border border-slate-200 dark:border-slate-800 p-3 space-y-2.5"
                       >
                         <div className="text-slate-500 dark:text-slate-400">
                           Pre-Onboarding · {c.designation} ·{' '}
@@ -1350,41 +1413,51 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
                         <div className="text-sm font-semibold text-slate-900 dark:text-white">
                           {c.fullName} · {c.phone}
                         </div>
-                        {canApproveOnboarding ? (
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const { joiningId, tempPass } =
-                                  generateJoiningCredentials();
-                                onApproveOnboarding(
-                                  c.id,
-                                  'approved',
-                                  joiningId,
-                                  tempPass
-                                );
-                              }}
-                              className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-600 text-white font-semibold"
-                            >
-                              <CheckCircle2 className="w-3.5 h-3.5" />
-                              Approve
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onApproveOnboarding(c.id, 'declined')
-                              }
-                              className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1 rounded-lg border border-red-300 text-red-600 font-medium"
-                            >
-                              <XCircle className="w-3.5 h-3.5" />
-                              Decline
-                            </button>
-                          </div>
-                        ) : (
-                          <span className="text-amber-600 font-medium">
-                            Awaiting HR / Super Admin
-                          </span>
-                        )}
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedEmployeeForDetails(c)}
+                            className="min-h-[40px] inline-flex items-center justify-center gap-1 rounded-lg border border-blue-300 dark:border-blue-800 bg-blue-50/70 dark:bg-blue-950/40 px-3 text-blue-700 dark:text-blue-300 font-semibold"
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                            Details
+                          </button>
+                          {canApproveOnboarding ? (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const { joiningId, tempPass } =
+                                    generateJoiningCredentials();
+                                  onApproveOnboarding(
+                                    c.id,
+                                    'approved',
+                                    joiningId,
+                                    tempPass
+                                  );
+                                }}
+                                className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-600 text-white font-semibold px-3"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onApproveOnboarding(c.id, 'declined')
+                                }
+                                className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1 rounded-lg border border-red-300 text-red-600 font-medium px-3"
+                              >
+                                <XCircle className="w-3.5 h-3.5" />
+                                Decline
+                              </button>
+                            </>
+                          ) : (
+                            <span className="text-amber-600 font-medium">
+                              Awaiting HR / Super Admin
+                            </span>
+                          )}
+                        </div>
                       </div>
                     ))}
 
@@ -1502,6 +1575,107 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
                         )}
                       </div>
                     ))}
+
+                  {!isClient && approvedOnboardingRecent.length > 0 && (
+                    <div className="pt-2 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          Onboarded Staff · Active/Deactivate & APK Dispatch
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowApprovalsSheet(false);
+                            onNavigateSubTab('workforce', 'onboarded_employees');
+                          }}
+                          className="text-[11px] font-semibold text-blue-600 dark:text-blue-400"
+                        >
+                          View All
+                        </button>
+                      </div>
+                      {approvedOnboardingRecent.map((c) => {
+                        const isEmployeeActive =
+                          (c.accountStatus || 'active') === 'active';
+                        const { whatsappUrl, smsUrl } =
+                          buildEmployeeDispatchUrls(c);
+                        return (
+                          <div
+                            key={c.id}
+                            className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3 space-y-2"
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <div className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                                  {c.fullName}
+                                </div>
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono">
+                                  {c.phone} · ID: {c.generatedJoiningId}
+                                </div>
+                              </div>
+                              <span
+                                className={`rounded-md px-2 py-0.5 text-[10px] font-semibold shrink-0 ${
+                                  isEmployeeActive
+                                    ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                                    : 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                                }`}
+                              >
+                                {isEmployeeActive ? 'Active' : 'Deactivated'}
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedEmployeeForDetails(c)}
+                                className="min-h-[36px] inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 text-[11px] font-medium text-slate-700 dark:text-slate-200"
+                              >
+                                <Eye className="w-3 h-3" />
+                                Details
+                              </button>
+                              {canApproveOnboarding &&
+                                onToggleOnboardingStatus && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onToggleOnboardingStatus(
+                                        c.id,
+                                        isEmployeeActive ? 'inactive' : 'active'
+                                      )
+                                    }
+                                    className={`min-h-[36px] inline-flex items-center gap-1 rounded-lg px-2.5 text-[11px] font-semibold ${
+                                      isEmployeeActive
+                                        ? 'border border-red-300 dark:border-red-800 text-red-600 dark:text-red-400'
+                                        : 'bg-emerald-600 text-white'
+                                    }`}
+                                  >
+                                    <Power className="w-3 h-3" />
+                                    {isEmployeeActive
+                                      ? 'Deactivate'
+                                      : 'Activate'}
+                                  </button>
+                                )}
+                              <a
+                                href={whatsappUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="min-h-[36px] inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 text-[11px] font-semibold text-white"
+                              >
+                                <MessageCircle className="w-3 h-3" />
+                                WhatsApp
+                              </a>
+                              <a
+                                href={smsUrl}
+                                className="min-h-[36px] inline-flex items-center gap-1 rounded-lg bg-slate-900 dark:bg-blue-600 px-2.5 text-[11px] font-semibold text-white"
+                              >
+                                <MessageSquare className="w-3 h-3" />
+                                Message
+                              </a>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </>
               )}
             </div>
@@ -1931,6 +2105,26 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
           companyName={companyName}
           logoUrl={logoUrl}
           onClose={() => setShowApkGuideModal(false)}
+        />
+      )}
+
+      {activeDetailsCandidate && (
+        <OnboardedEmployeeDetailsModal
+          candidate={activeDetailsCandidate}
+          branchName={
+            branchMap.get(activeDetailsCandidate.branchId) ||
+            activeDetailsCandidate.branchId
+          }
+          companyName={companyName}
+          companyEmail={companyEmail}
+          companyPhone={companyPhone}
+          logoUrl={logoUrl}
+          appDownloadUrl={appDownloadUrl}
+          apkDownloadUrl={apkDownloadUrl}
+          canApproveAndManageStatus={canApproveOnboarding}
+          onApproveOnboarding={onApproveOnboarding}
+          onToggleActiveStatus={onToggleOnboardingStatus}
+          onClose={() => setSelectedEmployeeForDetails(null)}
         />
       )}
     </div>

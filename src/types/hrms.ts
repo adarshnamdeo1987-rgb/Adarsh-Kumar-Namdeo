@@ -351,6 +351,7 @@ export interface OnboardingCandidate {
   fieldOfficerSignatureUrl?: string;
   checklistCompleted?: string[];
   status: 'pending_approval' | 'approved' | 'declined';
+  accountStatus?: 'active' | 'inactive' | 'pending';
   generatedJoiningId?: string;
   generatedTempPass?: string;
   approvedByUid?: string;

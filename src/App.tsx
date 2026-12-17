@@ -371,7 +371,7 @@ function MainApplication() {
     'payslips' | 'loans' | 'leaves' | 'appraisals'
   >('payslips');
   const [workforceSubTab, setWorkforceSubTab] = useState<
-    'onboarding' | 'directory' | 'shifts_tasks'
+    'onboarding' | 'onboarded_employees' | 'directory' | 'shifts_tasks'
   >('onboarding');
   const [crmSubTab, setCrmSubTab] = useState<'visits' | 'crm'>('visits');
   const [patrolSubTab, setPatrolSubTab] = useState<
@@ -729,13 +729,22 @@ function MainApplication() {
     });
   }, [authReady, fbUser, currentUser?.uid]);
 
+  const isDeactivatedUser = useMemo(() => {
+    if (!currentUser || currentUser.role === 'admin') return false;
+    if (currentUser.status === 'inactive') return true;
+    if (myMatchedOnboarding?.accountStatus === 'inactive') return true;
+    return false;
+  }, [currentUser, myMatchedOnboarding]);
+
   const isMobileAppAuthorized = useMemo(() => {
     if (!currentUser) return false;
+    if (isDeactivatedUser) return false;
     if (!isRestrictedMobileRole) return true;
     if (currentUser.mobileAppAuthorized === true) return true;
     if (
       myMatchedOnboarding &&
       myMatchedOnboarding.status === 'approved' &&
+      myMatchedOnboarding.accountStatus !== 'inactive' &&
       myMatchedOnboarding.preOnboardingDoneByManagement !== false &&
       (myMatchedOnboarding.finalApprovedByRole === 'admin' ||
         myMatchedOnboarding.finalApprovedByRole === 'hr')
@@ -743,7 +752,7 @@ function MainApplication() {
       return true;
     }
     return false;
-  }, [currentUser, isRestrictedMobileRole, myMatchedOnboarding]);
+  }, [currentUser, isDeactivatedUser, isRestrictedMobileRole, myMatchedOnboarding]);
 
   // Firestore Real-Time Listeners (Strictly RBAC-scoped & suspended when geofenceLocked or unauthorized)
   useEffect(() => {
@@ -1589,6 +1598,13 @@ function MainApplication() {
       );
       const res = await getDocs(q);
       if (!res.empty) {
+        const cand = res.docs[0].data() as OnboardingCandidate;
+        if (cand.status === 'declined' || cand.accountStatus === 'inactive') {
+          setAuthError(
+            'Your employee account has been deactivated by HR or Super Admin. Contact your administrator.'
+          );
+          return false;
+        }
         await handleGoogleLogin();
         return true;
       }
@@ -1912,7 +1928,7 @@ function MainApplication() {
     );
   }
 
-  if (isRestrictedMobileRole && !isMobileAppAuthorized) {
+  if ((isRestrictedMobileRole && !isMobileAppAuthorized) || isDeactivatedUser) {
     return (
       <MobileAuthPendingScreen
         currentUser={currentUser}
@@ -2119,10 +2135,13 @@ function MainApplication() {
       currentUser.role === 'hr' ? 'hr' : 'admin';
     try {
       const candidate = onboarding.find((c) => c.id === candidateId);
+      const nextAccountStatus = decision === 'approved' ? 'active' : 'inactive';
       await updateDoc(doc(db, 'onboarding', candidateId), {
         status: decision,
-        generatedJoiningId: joiningId || '',
-        generatedTempPass: tempPass || '',
+        accountStatus: nextAccountStatus,
+        generatedJoiningId:
+          joiningId || candidate?.generatedJoiningId || '',
+        generatedTempPass: tempPass || candidate?.generatedTempPass || '',
         approvedByUid: currentUser.uid,
         finalApprovedByUid: currentUser.uid,
         finalApprovedByName: currentUser.name,
@@ -2130,17 +2149,26 @@ function MainApplication() {
         updatedAt: serverTimestamp(),
       });
 
-      if (decision === 'approved' && candidate?.email) {
-        const matchedUser = usersList.find(
-          (u) => u.email.toLowerCase() === candidate.email.toLowerCase()
-        );
-        if (matchedUser) {
+      const matchedUser = candidate
+        ? usersList.find(
+            (u) =>
+              u.preOnboardingId === candidateId ||
+              (candidate.email &&
+                u.email.toLowerCase() === candidate.email.toLowerCase())
+          )
+        : undefined;
+      if (matchedUser && candidate && !(matchedUser.role === 'admin' && currentUser.role !== 'admin')) {
+        if (decision === 'approved') {
           const nextBranches = (matchedUser.branchIds || []).includes(
             candidate.branchId
           )
             ? matchedUser.branchIds
-            : [...(matchedUser.branchIds || []), candidate.branchId].slice(0, 20);
+            : [...(matchedUser.branchIds || []), candidate.branchId].slice(
+                0,
+                20
+              );
           await updateDoc(doc(db, 'users', matchedUser.uid), {
+            status: 'active',
             mobileAppAuthorized: true,
             preOnboardingDone: true,
             preOnboardingId: candidateId,
@@ -2152,22 +2180,34 @@ function MainApplication() {
             branchIds: nextBranches,
             designation: candidate.designation,
             department: candidate.department,
-            joiningDate: candidate.joiningDate,
+            joiningDate: candidate.joiningDate || matchedUser.joiningDate || '',
             updatedAt: serverTimestamp(),
           });
           await updateDoc(doc(db, 'staff_directory', matchedUser.uid), {
+            status: 'active',
             primaryBranchId: candidate.branchId,
             designation: candidate.designation,
             department: candidate.department,
             updatedAt: serverTimestamp(),
           });
+        } else {
+          await updateDoc(doc(db, 'users', matchedUser.uid), {
+            status: 'inactive',
+            mobileAppAuthorized: false,
+            updatedAt: serverTimestamp(),
+          });
+          await updateDoc(doc(db, 'staff_directory', matchedUser.uid), {
+            status: 'inactive',
+            updatedAt: serverTimestamp(),
+          });
         }
       }
 
+      const issuedId = joiningId || candidate?.generatedJoiningId || '';
       showToast(
         decision === 'approved'
-          ? `Approved by ${approverRole.toUpperCase()}! Mobile App authorized & Joining ID ${joiningId} ready.`
-          : 'Applicant declined.'
+          ? `Approved & Activated by ${approverRole.toUpperCase()}! Joining ID ${issuedId} ready to dispatch.`
+          : 'Applicant declined & account deactivated.'
       );
     } catch (err) {
       handleFirestoreError(
@@ -2175,6 +2215,105 @@ function MainApplication() {
         OperationType.UPDATE,
         `onboarding/${candidateId}`
       );
+    }
+  };
+
+  const handleToggleOnboardingActiveStatus = async (
+    candidateId: string,
+    nextStatus: 'active' | 'inactive'
+  ) => {
+    if (currentUser.role !== 'admin' && currentUser.role !== 'hr') {
+      showToast('Only HR or Super Admin can activate or deactivate employees.');
+      return;
+    }
+    const candidate = onboarding.find((c) => c.id === candidateId);
+    if (!candidate) return;
+    if (candidate.status !== 'approved') {
+      showToast('Approve the onboarding dossier before toggling active status.');
+      return;
+    }
+    try {
+      const matchedUser = usersList.find(
+        (u) =>
+          u.preOnboardingId === candidateId ||
+          (candidate.email &&
+            u.email.toLowerCase() === candidate.email.toLowerCase())
+      );
+      if (matchedUser?.role === 'admin' && currentUser.role !== 'admin') {
+        showToast('Only Super Admin can change status of an Admin account.');
+        return;
+      }
+      await updateDoc(doc(db, 'onboarding', candidateId), {
+        accountStatus: nextStatus,
+        updatedAt: serverTimestamp(),
+      });
+      if (matchedUser) {
+        await updateDoc(doc(db, 'users', matchedUser.uid), {
+          status: nextStatus,
+          mobileAppAuthorized: nextStatus === 'active',
+          updatedAt: serverTimestamp(),
+        });
+        await updateDoc(doc(db, 'staff_directory', matchedUser.uid), {
+          status: nextStatus,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      showToast(
+        nextStatus === 'active'
+          ? `${candidate.fullName} activated — mobile app & login enabled.`
+          : `${candidate.fullName} deactivated — mobile app & login blocked.`
+      );
+    } catch (err) {
+      handleFirestoreError(
+        err,
+        OperationType.UPDATE,
+        `onboarding/${candidateId}`
+      );
+    }
+  };
+
+  const handleToggleUserActiveStatus = async (
+    targetUid: string,
+    nextStatus: 'active' | 'inactive'
+  ) => {
+    if (currentUser.role !== 'admin' && currentUser.role !== 'hr') {
+      showToast('Only HR or Super Admin can activate or deactivate accounts.');
+      return;
+    }
+    const targetUser = usersList.find((u) => u.uid === targetUid);
+    if (!targetUser) return;
+    if (targetUser.role === 'admin' && currentUser.role !== 'admin') {
+      showToast('Only Super Admin can modify an Admin account.');
+      return;
+    }
+    try {
+      await updateDoc(doc(db, 'users', targetUid), {
+        status: nextStatus,
+        mobileAppAuthorized: nextStatus === 'active',
+        updatedAt: serverTimestamp(),
+      });
+      await updateDoc(doc(db, 'staff_directory', targetUid), {
+        status: nextStatus,
+        updatedAt: serverTimestamp(),
+      });
+      const matchedCand = onboarding.find(
+        (c) =>
+          c.id === targetUser.preOnboardingId ||
+          c.email.toLowerCase() === targetUser.email.toLowerCase()
+      );
+      if (matchedCand && matchedCand.status === 'approved') {
+        await updateDoc(doc(db, 'onboarding', matchedCand.id), {
+          accountStatus: nextStatus,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      showToast(
+        nextStatus === 'active'
+          ? `${targetUser.name} account activated.`
+          : `${targetUser.name} account deactivated.`
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${targetUid}`);
     }
   };
 
@@ -2614,7 +2753,13 @@ function MainApplication() {
     if (tab === 'payroll') {
       setPayrollSubTab(subTab as 'payslips' | 'loans' | 'leaves' | 'appraisals');
     } else if (tab === 'workforce') {
-      setWorkforceSubTab(subTab as 'onboarding' | 'directory' | 'shifts_tasks');
+      setWorkforceSubTab(
+        subTab as
+          | 'onboarding'
+          | 'onboarded_employees'
+          | 'directory'
+          | 'shifts_tasks'
+      );
     } else if (tab === 'crm_visits') {
       setCrmSubTab(subTab as 'visits' | 'crm');
     } else if (tab === 'patrol_gate') {
@@ -2947,6 +3092,7 @@ function MainApplication() {
                   appDownloadUrl={settings.appDownloadUrl}
                   apkDownloadUrl={settings.apkDownloadUrl}
                   onApproveOnboarding={handleApproveOnboarding}
+                  onToggleOnboardingStatus={handleToggleOnboardingActiveStatus}
                   onUpdateGatePassStatus={handleUpdateGatePassStatus}
                   onDecideLoan={handleDecideLoan}
                   onDecideLeave={handleDecideLeave}
@@ -2978,6 +3124,7 @@ function MainApplication() {
                     }
                   }}
                   onApproveOnboarding={handleApproveOnboarding}
+                  onToggleOnboardingStatus={handleToggleOnboardingActiveStatus}
                   onUpdateGatePassStatus={handleUpdateGatePassStatus}
                   onDecideLoan={handleDecideLoan}
                   onDecideLeave={handleDecideLeave}
@@ -3318,6 +3465,8 @@ function MainApplication() {
               appDownloadUrl={settings.appDownloadUrl}
               apkDownloadUrl={settings.apkDownloadUrl}
               initialSubTab={workforceSubTab}
+              onApproveOnboarding={handleApproveOnboarding}
+              onToggleOnboardingStatus={handleToggleOnboardingActiveStatus}
               onSubmitOnboarding={async (data) => {
                 const id = createRecordId('cand');
                 const normalizedEmail = data.email.trim().toLowerCase();
@@ -3325,6 +3474,7 @@ function MainApplication() {
                   ...data,
                   email: normalizedEmail,
                   status: 'pending_approval' as const,
+                  accountStatus: 'pending' as const,
                   preOnboardingDoneByManagement: true,
                   preOnboardingByUid: currentUser.uid,
                   preOnboardingByName: currentUser.name,
@@ -3705,6 +3855,7 @@ function MainApplication() {
                   );
                 }
               }}
+              onToggleUserActiveStatus={handleToggleUserActiveStatus}
               onPublishProtocol={async (protocol) => {
                 const nextProtocols = [protocol, ...settings.protocols].slice(
                   0,

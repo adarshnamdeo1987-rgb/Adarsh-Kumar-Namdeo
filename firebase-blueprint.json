@@ -355,6 +355,7 @@
         "fieldOfficerSignatureUrl": { "type": "string", "maxLength": 100000 },
         "checklistCompleted": { "type": "array" },
         "status": { "type": "string", "enum": ["pending_approval", "approved", "declined"] },
+        "accountStatus": { "type": "string", "enum": ["active", "inactive", "pending"] },
         "generatedJoiningId": { "type": "string", "maxLength": 32 },
         "generatedTempPass": { "type": "string", "maxLength": 32 },
         "approvedByUid": { "type": "string", "maxLength": 128 },

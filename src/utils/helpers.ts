@@ -89,6 +89,68 @@ export function resolveDirectApkLink(
   };
 }
 
+export function formatPhoneForWhatsApp(phone?: string): string {
+  const digits = (phone || '').replace(/[^0-9]/g, '');
+  if (!digits) return '';
+  return digits.length === 10 ? `91${digits}` : digits;
+}
+
+export function formatPhoneForSms(phone?: string): string {
+  const trimmed = (phone || '').trim();
+  if (!trimmed) return '';
+  const digits = trimmed.replace(/[^0-9]/g, '');
+  if (!digits) return '';
+  if (trimmed.startsWith('+')) return `+${digits}`;
+  return digits.length === 10 ? `+91${digits}` : digits;
+}
+
+export function buildOnboardingCredentialsText(params: {
+  companyName: string;
+  employeeName: string;
+  branchName?: string;
+  joiningId: string;
+  tempPass: string;
+  apkUrl: string;
+  portalUrl?: string;
+}): string {
+  const portalLine =
+    params.portalUrl && params.portalUrl !== params.apkUrl
+      ? `\nWeb Portal: ${params.portalUrl}`
+      : '';
+  const branchLine = params.branchName ? `\nBranch: ${params.branchName}` : '';
+  return `Welcome to ${params.companyName}, ${params.employeeName}!\nYour onboarding is approved & active.${branchLine}\n\nAndroid APK / App Link: ${params.apkUrl}${portalLine}\nLogin ID: ${params.joiningId}\nPassword: ${params.tempPass}\n\nOpen the link above to install the app and sign in.`;
+}
+
+export function buildEmployeeWhatsAppDispatchUrl(params: {
+  phone: string;
+  companyName: string;
+  employeeName: string;
+  branchName?: string;
+  joiningId: string;
+  tempPass: string;
+  apkUrl: string;
+  portalUrl?: string;
+}): string {
+  const waNumber = formatPhoneForWhatsApp(params.phone);
+  const msg = buildOnboardingCredentialsText(params);
+  return `https://wa.me/${waNumber}?text=${encodeURIComponent(msg)}`;
+}
+
+export function buildEmployeeSmsDispatchUrl(params: {
+  phone: string;
+  companyName: string;
+  employeeName: string;
+  branchName?: string;
+  joiningId: string;
+  tempPass: string;
+  apkUrl: string;
+  portalUrl?: string;
+}): string {
+  const smsNumber = formatPhoneForSms(params.phone);
+  const msg = buildOnboardingCredentialsText(params);
+  return `sms:${smsNumber}?body=${encodeURIComponent(msg)}`;
+}
+
 export async function hashSecretSha256(plain: string): Promise<string> {
   const input = new TextEncoder().encode(plain);
   if (typeof crypto !== 'undefined' && crypto.subtle) {

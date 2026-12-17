@@ -399,7 +399,7 @@ service cloud.firestore {
           'nomineeName', 'nomineePercentage', 'relatives', 'policeVerificationAvailable', 'idDocNumber',
           'employeePhotoUrl', 'documents', 'bankAccountNumber', 'ifscCode', 'bankName', 'bankBranchName',
           'employeeSignatureUrl', 'fieldOfficerName', 'fieldOfficerSignatureUrl',
-          'checklistCompleted', 'status', 'generatedJoiningId', 'generatedTempPass', 'approvedByUid',
+          'checklistCompleted', 'status', 'accountStatus', 'generatedJoiningId', 'generatedTempPass', 'approvedByUid',
           'preOnboardingDoneByManagement', 'preOnboardingByUid', 'preOnboardingByName', 'preOnboardingByRole',
           'finalApprovedByUid', 'finalApprovedByName', 'finalApprovedByRole',
           'createdByUid', 'createdAt', 'updatedAt'
@@ -451,6 +451,7 @@ service cloud.firestore {
         (!('fieldOfficerSignatureUrl' in d) || isStr(d.fieldOfficerSignatureUrl, 0, 100000)) &&
         (!('checklistCompleted' in d) || (d.checklistCompleted is list && d.checklistCompleted.size() <= 20 && (d.checklistCompleted.size() == 0 || isStr(d.checklistCompleted[0], 1, 100)))) &&
         d.status in ['pending_approval', 'approved', 'declined'] &&
+        (!('accountStatus' in d) || d.accountStatus in ['active', 'inactive', 'pending']) &&
         (!('generatedJoiningId' in d) || isStr(d.generatedJoiningId, 0, 32)) &&
         (!('generatedTempPass' in d) || isStr(d.generatedTempPass, 0, 32)) &&
         (!('approvedByUid' in d) || isStr(d.approvedByUid, 0, 128)) &&
@@ -608,7 +609,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time && (
           isAdmin() ||
-          (isHR() && incoming().role != 'admin' && existing().role != 'admin' && incoming().diff(existing()).affectedKeys().hasOnly(['mobileAppAuthorized', 'preOnboardingDone', 'preOnboardingId', 'preOnboardingByName', 'finalApprovedByUid', 'finalApprovedByRole', 'primaryBranchId', 'branchIds', 'designation', 'department', 'joiningDate', 'assignedDutyHours', 'updatedAt'])) ||
+          (isHR() && incoming().role != 'admin' && existing().role != 'admin' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'mobileAppAuthorized', 'preOnboardingDone', 'preOnboardingId', 'preOnboardingByName', 'finalApprovedByUid', 'finalApprovedByRole', 'primaryBranchId', 'branchIds', 'designation', 'department', 'joiningDate', 'assignedDutyHours', 'updatedAt'])) ||
           (isManager() && incoming().role != 'admin' && existing().role != 'admin' && incoming().diff(existing()).affectedKeys().hasOnly(['assignedDutyHours', 'updatedAt'])) ||
           (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'avatarUrl', 'biometricEnabled', 'updatedAt']))
         );
@@ -860,9 +861,17 @@ service cloud.firestore {
             (!('preOnboardingDoneByManagement' in existing()) || existing().preOnboardingDoneByManagement == true) &&
             incoming().finalApprovedByRole == 'hr' &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'generatedJoiningId', 'generatedTempPass', 'approvedByUid',
+              'status', 'accountStatus', 'generatedJoiningId', 'generatedTempPass', 'approvedByUid',
               'finalApprovedByUid', 'finalApprovedByName', 'finalApprovedByRole',
               'fieldOfficerName', 'fieldOfficerSignatureUrl', 'checklistCompleted', 'updatedAt'
+            ])
+          ) || (
+            isHR() &&
+            existing().status == 'approved' &&
+            incoming().status == 'approved' &&
+            incoming().accountStatus in ['active', 'inactive'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'accountStatus', 'updatedAt'
             ])
           ) || (
             existing().status == 'pending_approval' &&
