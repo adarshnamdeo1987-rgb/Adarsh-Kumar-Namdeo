@@ -1,0 +1,980 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        ('email' in request.auth.token && request.auth.token.email is string && (
+          request.auth.token.email.lower() == 'zesocoffice1@gmail.com' ||
+          request.auth.token.email.lower() == 'operations.security@securise.in'
+        )) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function userExists() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveStaff() {
+      return isAdmin() || (userExists() && userDoc().status == 'active' && userDoc().role != 'client');
+    }
+
+    function isActiveMember() {
+      return isAdmin() || (userExists() && userDoc().status == 'active');
+    }
+
+    function isHR() {
+      return isVerified() && userExists() && userDoc().status == 'active' && userDoc().role == 'hr';
+    }
+
+    function isManager() {
+      return isAdmin() || (
+        isVerified() && userExists() && userDoc().status == 'active' &&
+        (userDoc().role == 'branch_manager' || userDoc().role == 'supervisor' || userDoc().role == 'hr')
+      );
+    }
+
+    function hasPermission(perm) {
+      return isAdmin() || (
+        isVerified() && userExists() && userDoc().status == 'active' &&
+        userDoc().permissions is list && perm in userDoc().permissions
+      );
+    }
+
+    function isManagementTeam() {
+      return isAdmin() || isHR() || isManager() || hasPermission('manage_preonboarding');
+    }
+
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidAdminRecord(d) {
+      return d.keys().hasAll(['uid', 'email', 'createdAt']) &&
+        d.keys().hasOnly(['uid', 'email', 'createdAt']) &&
+        isValidId(d.uid) &&
+        isStr(d.email, 3, 160) &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidUserAccount(d) {
+      return d.keys().hasAll(['uid', 'empCode', 'name', 'email', 'role', 'designation', 'department', 'primaryBranchId', 'branchIds', 'permissions', 'status', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly([
+          'uid', 'empCode', 'name', 'email', 'phone', 'role', 'designation', 'department',
+        'primaryBranchId', 'branchIds', 'permissions', 'joiningDate', 'status', 'salaryBase',
+          'avatarUrl', 'biometricEnabled', 'mobileAppAuthorized', 'preOnboardingDone',
+          'preOnboardingId', 'preOnboardingByName', 'finalApprovedByUid', 'finalApprovedByRole',
+          'assignedDutyHours', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(d.uid) &&
+        isStr(d.empCode, 2, 32) &&
+        isStr(d.name, 1, 120) &&
+        isStr(d.email, 3, 160) &&
+        (!('phone' in d) || isStr(d.phone, 0, 24)) &&
+        d.role in ['admin', 'hr', 'branch_manager', 'supervisor', 'guard', 'employee', 'client'] &&
+        isStr(d.designation, 1, 80) &&
+        isStr(d.department, 1, 80) &&
+        isValidId(d.primaryBranchId) &&
+        d.branchIds is list && d.branchIds.size() <= 20 &&
+        (d.branchIds.size() == 0 || isValidId(d.branchIds[0])) &&
+        d.permissions is list && d.permissions.size() <= 15 &&
+        (d.permissions.size() == 0 || isStr(d.permissions[0], 1, 48)) &&
+        (!('joiningDate' in d) || isStr(d.joiningDate, 0, 32)) &&
+        d.status in ['active', 'inactive', 'pending'] &&
+        (!('salaryBase' in d) || (d.salaryBase is number && d.salaryBase >= 0 && d.salaryBase <= 10000000)) &&
+        (!('avatarUrl' in d) || isStr(d.avatarUrl, 0, 150000)) &&
+        (!('biometricEnabled' in d) || d.biometricEnabled is bool) &&
+        (!('mobileAppAuthorized' in d) || d.mobileAppAuthorized is bool) &&
+        (!('preOnboardingDone' in d) || d.preOnboardingDone is bool) &&
+        (!('preOnboardingId' in d) || isStr(d.preOnboardingId, 0, 128)) &&
+        (!('preOnboardingByName' in d) || isStr(d.preOnboardingByName, 0, 120)) &&
+        (!('finalApprovedByUid' in d) || isStr(d.finalApprovedByUid, 0, 128)) &&
+        (!('finalApprovedByRole' in d) || d.finalApprovedByRole in ['admin', 'hr']) &&
+        (!('assignedDutyHours' in d) || (d.assignedDutyHours is number && d.assignedDutyHours >= 1 && d.assignedDutyHours <= 24)) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivatePII(d) {
+      return d.keys().hasAll(['uid', 'updatedAt']) &&
+        d.keys().hasOnly(['uid', 'bankAccount', 'ifscCode', 'panNumber', 'address', 'emergencyContact', 'updatedAt']) &&
+        isValidId(d.uid) &&
+        (!('bankAccount' in d) || isStr(d.bankAccount, 0, 64)) &&
+        (!('ifscCode' in d) || isStr(d.ifscCode, 0, 24)) &&
+        (!('panNumber' in d) || isStr(d.panNumber, 0, 24)) &&
+        (!('address' in d) || isStr(d.address, 0, 300)) &&
+        (!('emergencyContact' in d) || isStr(d.emergencyContact, 0, 80)) &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidStaffDirectory(d) {
+      return d.keys().hasAll(['uid', 'empCode', 'name', 'role', 'designation', 'department', 'primaryBranchId', 'status', 'updatedAt']) &&
+        d.keys().hasOnly(['uid', 'empCode', 'name', 'role', 'designation', 'department', 'primaryBranchId', 'status', 'avatarUrl', 'assignedDutyHours', 'updatedAt']) &&
+        isValidId(d.uid) &&
+        isStr(d.empCode, 2, 32) &&
+        isStr(d.name, 1, 120) &&
+        d.role in ['admin', 'hr', 'branch_manager', 'supervisor', 'guard', 'employee', 'client'] &&
+        isStr(d.designation, 1, 80) &&
+        isStr(d.department, 1, 80) &&
+        isValidId(d.primaryBranchId) &&
+        d.status in ['active', 'inactive', 'pending'] &&
+        (!('avatarUrl' in d) || isStr(d.avatarUrl, 0, 150000)) &&
+        (!('assignedDutyHours' in d) || (d.assignedDutyHours is number && d.assignedDutyHours >= 1 && d.assignedDutyHours <= 24)) &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidSystemSettings(d) {
+      return d.keys().hasAll(['key', 'updatedByUid', 'updatedAt']) &&
+        d.keys().hasOnly([
+          'key', 'companyName', 'contactEmail', 'contactPhone', 'webLogoUrl', 'mobileLogoUrl',
+          'designations', 'departments', 'protocols', 'shiftTemplates',
+          'payrollComplianceItems', 'visitChecklistItems', 'patrolCheckpoints',
+          'geofenceAutoLogoutEnabled', 'geofenceAutoLogoutRoles', 'strictGeofencePunch',
+          'adminLoginId', 'adminPasswordHash', 'adminPanelPassLockEnabled', 'appDownloadUrl', 'apkDownloadUrl',
+          'updatedByUid', 'updatedAt'
+        ]) &&
+        isStr(d.key, 1, 64) &&
+        (!('companyName' in d) || isStr(d.companyName, 1, 120)) &&
+        (!('contactEmail' in d) || isStr(d.contactEmail, 3, 160)) &&
+        (!('contactPhone' in d) || isStr(d.contactPhone, 3, 32)) &&
+        (!('webLogoUrl' in d) || isStr(d.webLogoUrl, 0, 450000)) &&
+        (!('mobileLogoUrl' in d) || isStr(d.mobileLogoUrl, 0, 450000)) &&
+        (!('designations' in d) || (d.designations is list && d.designations.size() <= 50 && (d.designations.size() == 0 || isStr(d.designations[0], 1, 80)))) &&
+        (!('departments' in d) || (d.departments is list && d.departments.size() <= 50 && (d.departments.size() == 0 || isStr(d.departments[0], 1, 80)))) &&
+        (!('protocols' in d) || (d.protocols is list && d.protocols.size() <= 30 && (d.protocols.size() == 0 || d.protocols[0] is map))) &&
+        (!('shiftTemplates' in d) || (d.shiftTemplates is list && d.shiftTemplates.size() <= 30 && (d.shiftTemplates.size() == 0 || d.shiftTemplates[0] is map))) &&
+        (!('payrollComplianceItems' in d) || (d.payrollComplianceItems is list && d.payrollComplianceItems.size() <= 40 && (d.payrollComplianceItems.size() == 0 || d.payrollComplianceItems[0] is map))) &&
+        (!('visitChecklistItems' in d) || (d.visitChecklistItems is list && d.visitChecklistItems.size() <= 40 && (d.visitChecklistItems.size() == 0 || isStr(d.visitChecklistItems[0], 1, 200)))) &&
+        (!('patrolCheckpoints' in d) || (d.patrolCheckpoints is list && d.patrolCheckpoints.size() <= 60 && (d.patrolCheckpoints.size() == 0 || d.patrolCheckpoints[0] is map))) &&
+        (!('geofenceAutoLogoutEnabled' in d) || d.geofenceAutoLogoutEnabled is bool) &&
+        (!('geofenceAutoLogoutRoles' in d) || (d.geofenceAutoLogoutRoles is list && d.geofenceAutoLogoutRoles.size() <= 10 && (d.geofenceAutoLogoutRoles.size() == 0 || isStr(d.geofenceAutoLogoutRoles[0], 1, 32)))) &&
+        (!('strictGeofencePunch' in d) || d.strictGeofencePunch is bool) &&
+        (!('adminLoginId' in d) || isStr(d.adminLoginId, 0, 120)) &&
+        (!('adminPasswordHash' in d) || isStr(d.adminPasswordHash, 0, 128)) &&
+        (!('adminPanelPassLockEnabled' in d) || d.adminPanelPassLockEnabled is bool) &&
+        (!('appDownloadUrl' in d) || isStr(d.appDownloadUrl, 0, 500)) &&
+        (!('apkDownloadUrl' in d) || isStr(d.apkDownloadUrl, 0, 500)) &&
+        isValidId(d.updatedByUid) &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidBranch(d) {
+      return d.keys().hasAll(['name', 'code', 'address', 'lat', 'lng', 'radiusMeters', 'qrToken', 'status', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['name', 'code', 'address', 'lat', 'lng', 'radiusMeters', 'qrToken', 'managerUid', 'managerName', 'status', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        isStr(d.name, 1, 120) &&
+        isStr(d.code, 1, 24) &&
+        isStr(d.address, 1, 240) &&
+        d.lat is number && d.lat >= -90 && d.lat <= 90 &&
+        d.lng is number && d.lng >= -180 && d.lng <= 180 &&
+        d.radiusMeters is number && d.radiusMeters >= 20 && d.radiusMeters <= 50000 &&
+        isStr(d.qrToken, 4, 80) &&
+        (!('managerUid' in d) || isStr(d.managerUid, 0, 128)) &&
+        (!('managerName' in d) || isStr(d.managerName, 0, 120)) &&
+        d.status in ['active', 'inactive'] &&
+        isValidId(d.createdByUid) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidAttendance(d) {
+      return d.keys().hasAll(['uid', 'empName', 'empCode', 'branchId', 'dateStr', 'method', 'status', 'withinGeofence', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly([
+          'uid', 'empName', 'empCode', 'branchId', 'dateStr', 'checkInTime', 'checkOutTime',
+          'checkInIso', 'checkOutIso', 'method', 'status', 'lat', 'lng', 'withinGeofence', 'distanceMeters',
+          'checkOutLat', 'checkOutLng', 'checkOutDistanceMeters', 'checkOutWithinGeofence',
+          'assignedDutyHours', 'workedMinutes', 'workedHours',
+          'lastLiveLat', 'lastLiveLng', 'lastLiveLocationAt',
+          'selfieUrl', 'modifiedBy', 'deviceTimestamp', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(d.uid) &&
+        isStr(d.empName, 1, 120) &&
+        isStr(d.empCode, 1, 32) &&
+        isValidId(d.branchId) &&
+        isStr(d.dateStr, 8, 16) &&
+        (!('checkInTime' in d) || isStr(d.checkInTime, 0, 32)) &&
+        (!('checkOutTime' in d) || isStr(d.checkOutTime, 0, 32)) &&
+        (!('checkInIso' in d) || isStr(d.checkInIso, 0, 40)) &&
+        (!('checkOutIso' in d) || isStr(d.checkOutIso, 0, 40)) &&
+        d.method in ['selfie', 'qr', 'biometric', 'manual', 'geofence'] &&
+        d.status in ['present', 'absent', 'late', 'half_day', 'in_duty'] &&
+        (!('lat' in d) || d.lat is number) &&
+        (!('lng' in d) || d.lng is number) &&
+        d.withinGeofence is bool &&
+        (!('distanceMeters' in d) || d.distanceMeters is number) &&
+        (!('checkOutLat' in d) || d.checkOutLat is number) &&
+        (!('checkOutLng' in d) || d.checkOutLng is number) &&
+        (!('checkOutDistanceMeters' in d) || d.checkOutDistanceMeters is number) &&
+        (!('checkOutWithinGeofence' in d) || d.checkOutWithinGeofence is bool) &&
+        (!('assignedDutyHours' in d) || (d.assignedDutyHours is number && d.assignedDutyHours >= 1 && d.assignedDutyHours <= 24)) &&
+        (!('workedMinutes' in d) || (d.workedMinutes is number && d.workedMinutes >= 0 && d.workedMinutes <= 1440)) &&
+        (!('workedHours' in d) || (d.workedHours is number && d.workedHours >= 0 && d.workedHours <= 24)) &&
+        (!('lastLiveLat' in d) || d.lastLiveLat is number) &&
+        (!('lastLiveLng' in d) || d.lastLiveLng is number) &&
+        (!('lastLiveLocationAt' in d) || isStr(d.lastLiveLocationAt, 0, 40)) &&
+        (!('selfieUrl' in d) || isStr(d.selfieUrl, 0, 150000)) &&
+        (!('modifiedBy' in d) || isStr(d.modifiedBy, 0, 120)) &&
+        (!('deviceTimestamp' in d) || isStr(d.deviceTimestamp, 0, 40)) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidPatrolLog(d) {
+      return d.keys().hasAll(['guardUid', 'guardName', 'branchId', 'checkpointName', 'qrVerified', 'withinGeofence', 'status', 'patrolTime', 'createdAt']) &&
+        d.keys().hasOnly(['guardUid', 'guardName', 'branchId', 'checkpointName', 'qrVerified', 'lat', 'lng', 'withinGeofence', 'notes', 'status', 'patrolTime', 'createdAt']) &&
+        isValidId(d.guardUid) &&
+        isStr(d.guardName, 1, 120) &&
+        isValidId(d.branchId) &&
+        isStr(d.checkpointName, 1, 120) &&
+        d.qrVerified is bool &&
+        (!('lat' in d) || d.lat is number) &&
+        (!('lng' in d) || d.lng is number) &&
+        d.withinGeofence is bool &&
+        (!('notes' in d) || isStr(d.notes, 0, 500)) &&
+        d.status in ['verified', 'flagged'] &&
+        isStr(d.patrolTime, 1, 40) &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidGatePass(d) {
+      return d.keys().hasAll(['branchId', 'passType', 'visitorName', 'purpose', 'qrCode', 'status', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly([
+          'branchId', 'passType', 'visitorName', 'phone', 'company', 'purpose', 'vehicleNo',
+          'hostName', 'concernPersonPhone', 'whatsappSent', 'whatsappSentAt', 'qrCode',
+          'status', 'approvedByName', 'declineReason', 'guardAlertUnread',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(d.branchId) &&
+        d.passType in ['visitor', 'vendor', 'delivery'] &&
+        isStr(d.visitorName, 1, 120) &&
+        (!('phone' in d) || isStr(d.phone, 0, 24)) &&
+        (!('company' in d) || isStr(d.company, 0, 120)) &&
+        isStr(d.purpose, 1, 200) &&
+        (!('vehicleNo' in d) || isStr(d.vehicleNo, 0, 32)) &&
+        (!('hostName' in d) || isStr(d.hostName, 0, 120)) &&
+        (!('concernPersonPhone' in d) || isStr(d.concernPersonPhone, 0, 24)) &&
+        (!('whatsappSent' in d) || d.whatsappSent is bool) &&
+        (!('whatsappSentAt' in d) || isStr(d.whatsappSentAt, 0, 40)) &&
+        isStr(d.qrCode, 4, 80) &&
+        d.status in ['pending', 'approved', 'declined', 'checked_in', 'checked_out'] &&
+        (!('approvedByName' in d) || isStr(d.approvedByName, 0, 120)) &&
+        (!('declineReason' in d) || isStr(d.declineReason, 0, 240)) &&
+        (!('guardAlertUnread' in d) || d.guardAlertUnread is bool) &&
+        isValidId(d.createdByUid) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidInventory(d) {
+      return d.keys().hasAll(['branchId', 'itemName', 'category', 'quantity', 'condition', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['branchId', 'itemName', 'category', 'serialCode', 'quantity', 'assignedToName', 'condition', 'updatedByUid', 'createdAt', 'updatedAt']) &&
+        isValidId(d.branchId) &&
+        isStr(d.itemName, 1, 120) &&
+        isStr(d.category, 1, 64) &&
+        (!('serialCode' in d) || isStr(d.serialCode, 0, 64)) &&
+        d.quantity is number && d.quantity >= 0 && d.quantity <= 100000 &&
+        (!('assignedToName' in d) || isStr(d.assignedToName, 0, 120)) &&
+        d.condition in ['operational', 'maintenance', 'retired'] &&
+        isValidId(d.updatedByUid) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidShift(d) {
+      return d.keys().hasAll(['branchId', 'title', 'startTime', 'endTime', 'assignedUid', 'assignedName', 'dateStr', 'status', 'createdByUid', 'createdAt']) &&
+        d.keys().hasOnly(['branchId', 'title', 'startTime', 'endTime', 'dutyHours', 'assignedUid', 'assignedName', 'dateStr', 'status', 'createdByUid', 'createdAt']) &&
+        isValidId(d.branchId) &&
+        isStr(d.title, 1, 80) &&
+        isStr(d.startTime, 2, 16) &&
+        isStr(d.endTime, 2, 16) &&
+        (!('dutyHours' in d) || (d.dutyHours is number && d.dutyHours >= 1 && d.dutyHours <= 24)) &&
+        isValidId(d.assignedUid) &&
+        isStr(d.assignedName, 1, 120) &&
+        isStr(d.dateStr, 8, 16) &&
+        d.status in ['scheduled', 'active', 'completed'] &&
+        isValidId(d.createdByUid) &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidTask(d) {
+      return d.keys().hasAll(['branchId', 'title', 'assignedToUid', 'assignedToName', 'priority', 'status', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['branchId', 'title', 'description', 'assignedToUid', 'assignedToName', 'priority', 'dueDate', 'status', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        isValidId(d.branchId) &&
+        isStr(d.title, 1, 140) &&
+        (!('description' in d) || isStr(d.description, 0, 600)) &&
+        isValidId(d.assignedToUid) &&
+        isStr(d.assignedToName, 1, 120) &&
+        d.priority in ['low', 'medium', 'high', 'urgent'] &&
+        (!('dueDate' in d) || isStr(d.dueDate, 0, 32)) &&
+        d.status in ['pending', 'in_progress', 'completed'] &&
+        isValidId(d.createdByUid) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidCrmLead(d) {
+      return d.keys().hasAll(['clientName', 'company', 'branchId', 'stage', 'assignedToUid', 'assignedToName', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['clientName', 'company', 'phone', 'email', 'branchId', 'stage', 'assignedToUid', 'assignedToName', 'estimatedValue', 'notes', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        isStr(d.clientName, 1, 120) &&
+        isStr(d.company, 1, 140) &&
+        (!('phone' in d) || isStr(d.phone, 0, 24)) &&
+        (!('email' in d) || isStr(d.email, 0, 160)) &&
+        isValidId(d.branchId) &&
+        d.stage in ['new', 'contacted', 'site_survey', 'proposal', 'won', 'lost'] &&
+        isValidId(d.assignedToUid) &&
+        isStr(d.assignedToName, 1, 120) &&
+        (!('estimatedValue' in d) || (d.estimatedValue is number && d.estimatedValue >= 0)) &&
+        (!('notes' in d) || isStr(d.notes, 0, 600)) &&
+        isValidId(d.createdByUid) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidSiteVisit(d) {
+      return d.keys().hasAll(['agentUid', 'agentName', 'branchId', 'clientName', 'discussionPoints', 'reportSent', 'visitDate', 'createdAt']) &&
+        d.keys().hasOnly(['agentUid', 'agentName', 'branchId', 'clientName', 'clientEmail', 'lat', 'lng', 'photoUrl', 'discussionPoints', 'actionItems', 'checklistItems', 'reportSent', 'visitDate', 'createdAt']) &&
+        isValidId(d.agentUid) &&
+        isStr(d.agentName, 1, 120) &&
+        isValidId(d.branchId) &&
+        isStr(d.clientName, 1, 120) &&
+        (!('clientEmail' in d) || isStr(d.clientEmail, 0, 160)) &&
+        (!('lat' in d) || d.lat is number) &&
+        (!('lng' in d) || d.lng is number) &&
+        (!('photoUrl' in d) || isStr(d.photoUrl, 0, 150000)) &&
+        isStr(d.discussionPoints, 1, 1000) &&
+        (!('actionItems' in d) || isStr(d.actionItems, 0, 1000)) &&
+        (!('checklistItems' in d) || (d.checklistItems is list && d.checklistItems.size() <= 40 && (d.checklistItems.size() == 0 || (
+          d.checklistItems[0] is map &&
+          d.checklistItems[0].keys().hasOnly(['label', 'checked']) &&
+          isStr(d.checklistItems[0].label, 1, 140) &&
+          d.checklistItems[0].checked is bool
+        )))) &&
+        d.reportSent is bool &&
+        isStr(d.visitDate, 1, 32) &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidOnboarding(d) {
+      return d.keys().hasAll(['fullName', 'email', 'phone', 'branchId', 'designation', 'department', 'status', 'createdByUid', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly([
+          'fullName', 'dob', 'email', 'phone', 'branchId', 'designation', 'department', 'joiningDate',
+          'aadharNumber', 'panNumber', 'pfNumber', 'esicNumber', 'previousCompanyName', 'previousCompanyPhone',
+          'fatherName', 'motherName', 'wifeName', 'childrenNames', 'familyAddress', 'emergencyContact',
+          'nomineeName', 'nomineePercentage', 'relatives', 'policeVerificationAvailable', 'idDocNumber',
+          'employeePhotoUrl', 'documents', 'bankAccountNumber', 'ifscCode', 'bankName', 'bankBranchName',
+          'employeeSignatureUrl', 'fieldOfficerName', 'fieldOfficerSignatureUrl',
+          'checklistCompleted', 'status', 'generatedJoiningId', 'generatedTempPass', 'approvedByUid',
+          'preOnboardingDoneByManagement', 'preOnboardingByUid', 'preOnboardingByName', 'preOnboardingByRole',
+          'finalApprovedByUid', 'finalApprovedByName', 'finalApprovedByRole',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ]) &&
+        isStr(d.fullName, 1, 120) &&
+        (!('dob' in d) || isStr(d.dob, 0, 24)) &&
+        isStr(d.email, 3, 160) &&
+        isStr(d.phone, 5, 24) &&
+        isValidId(d.branchId) &&
+        isStr(d.designation, 1, 80) &&
+        isStr(d.department, 1, 80) &&
+        (!('joiningDate' in d) || isStr(d.joiningDate, 0, 32)) &&
+        (!('aadharNumber' in d) || isStr(d.aadharNumber, 0, 32)) &&
+        (!('panNumber' in d) || isStr(d.panNumber, 0, 24)) &&
+        (!('pfNumber' in d) || isStr(d.pfNumber, 0, 48)) &&
+        (!('esicNumber' in d) || isStr(d.esicNumber, 0, 48)) &&
+        (!('previousCompanyName' in d) || isStr(d.previousCompanyName, 0, 140)) &&
+        (!('previousCompanyPhone' in d) || isStr(d.previousCompanyPhone, 0, 24)) &&
+        (!('fatherName' in d) || isStr(d.fatherName, 0, 120)) &&
+        (!('motherName' in d) || isStr(d.motherName, 0, 120)) &&
+        (!('wifeName' in d) || isStr(d.wifeName, 0, 120)) &&
+        (!('childrenNames' in d) || (d.childrenNames is list && d.childrenNames.size() <= 5 && (d.childrenNames.size() == 0 || isStr(d.childrenNames[0], 0, 120)))) &&
+        (!('familyAddress' in d) || isStr(d.familyAddress, 0, 320)) &&
+        (!('emergencyContact' in d) || isStr(d.emergencyContact, 0, 32)) &&
+        (!('nomineeName' in d) || isStr(d.nomineeName, 0, 120)) &&
+        (!('nomineePercentage' in d) || (d.nomineePercentage is number && d.nomineePercentage >= 0 && d.nomineePercentage <= 100)) &&
+        (!('relatives' in d) || (d.relatives is list && d.relatives.size() <= 2 && (d.relatives.size() == 0 || (
+          d.relatives[0] is map &&
+          d.relatives[0].keys().hasOnly(['name', 'phone', 'address']) &&
+          (!('name' in d.relatives[0]) || isStr(d.relatives[0].name, 0, 120)) &&
+          (!('phone' in d.relatives[0]) || isStr(d.relatives[0].phone, 0, 24)) &&
+          (!('address' in d.relatives[0]) || isStr(d.relatives[0].address, 0, 300))
+        )))) &&
+        (!('policeVerificationAvailable' in d) || d.policeVerificationAvailable is bool) &&
+        (!('idDocNumber' in d) || isStr(d.idDocNumber, 0, 64)) &&
+        (!('employeePhotoUrl' in d) || isStr(d.employeePhotoUrl, 0, 150000)) &&
+        (!('documents' in d) || (d.documents is list && d.documents.size() <= 6 && (d.documents.size() == 0 || (
+          d.documents[0] is map &&
+          d.documents[0].keys().hasOnly(['id', 'label', 'dataUrl', 'fileName', 'capturedAt']) &&
+          isStr(d.documents[0].label, 1, 80) &&
+          isStr(d.documents[0].dataUrl, 1, 150000)
+        )))) &&
+        (!('bankAccountNumber' in d) || isStr(d.bankAccountNumber, 0, 40)) &&
+        (!('ifscCode' in d) || isStr(d.ifscCode, 0, 24)) &&
+        (!('bankName' in d) || isStr(d.bankName, 0, 120)) &&
+        (!('bankBranchName' in d) || isStr(d.bankBranchName, 0, 120)) &&
+        (!('employeeSignatureUrl' in d) || isStr(d.employeeSignatureUrl, 0, 100000)) &&
+        (!('fieldOfficerName' in d) || isStr(d.fieldOfficerName, 0, 120)) &&
+        (!('fieldOfficerSignatureUrl' in d) || isStr(d.fieldOfficerSignatureUrl, 0, 100000)) &&
+        (!('checklistCompleted' in d) || (d.checklistCompleted is list && d.checklistCompleted.size() <= 20 && (d.checklistCompleted.size() == 0 || isStr(d.checklistCompleted[0], 1, 100)))) &&
+        d.status in ['pending_approval', 'approved', 'declined'] &&
+        (!('generatedJoiningId' in d) || isStr(d.generatedJoiningId, 0, 32)) &&
+        (!('generatedTempPass' in d) || isStr(d.generatedTempPass, 0, 32)) &&
+        (!('approvedByUid' in d) || isStr(d.approvedByUid, 0, 128)) &&
+        (!('preOnboardingDoneByManagement' in d) || d.preOnboardingDoneByManagement is bool) &&
+        (!('preOnboardingByUid' in d) || isStr(d.preOnboardingByUid, 0, 128)) &&
+        (!('preOnboardingByName' in d) || isStr(d.preOnboardingByName, 0, 120)) &&
+        (!('preOnboardingByRole' in d) || isStr(d.preOnboardingByRole, 0, 40)) &&
+        (!('finalApprovedByUid' in d) || isStr(d.finalApprovedByUid, 0, 128)) &&
+        (!('finalApprovedByName' in d) || isStr(d.finalApprovedByName, 0, 120)) &&
+        (!('finalApprovedByRole' in d) || d.finalApprovedByRole in ['admin', 'hr']) &&
+        isValidId(d.createdByUid) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidPayroll(d) {
+      return d.keys().hasAll(['uid', 'empName', 'empCode', 'branchId', 'monthStr', 'basicPay', 'netPay', 'status', 'createdByUid', 'createdAt']) &&
+        d.keys().hasOnly([
+          'uid', 'empName', 'empCode', 'branchId', 'monthStr', 'presentDays',
+          'basicPay', 'allowances', 'overtimePay', 'pfDeduction', 'taxTds', 'loanEmiDeduction',
+          'complianceItems', 'totalComplianceEarnings', 'totalComplianceDeductions',
+          'netPay', 'status', 'createdByUid', 'createdAt'
+        ]) &&
+        isValidId(d.uid) &&
+        isStr(d.empName, 1, 120) &&
+        isStr(d.empCode, 1, 32) &&
+        isValidId(d.branchId) &&
+        isStr(d.monthStr, 4, 20) &&
+        (!('presentDays' in d) || d.presentDays is number) &&
+        d.basicPay is number && d.basicPay >= 0 &&
+        (!('allowances' in d) || d.allowances is number) &&
+        (!('overtimePay' in d) || d.overtimePay is number) &&
+        (!('pfDeduction' in d) || d.pfDeduction is number) &&
+        (!('taxTds' in d) || d.taxTds is number) &&
+        (!('loanEmiDeduction' in d) || d.loanEmiDeduction is number) &&
+        (!('complianceItems' in d) || (d.complianceItems is list && d.complianceItems.size() <= 40 && (d.complianceItems.size() == 0 || (
+          d.complianceItems[0] is map &&
+          d.complianceItems[0].keys().hasOnly(['id', 'name', 'category', 'amount']) &&
+          isStr(d.complianceItems[0].id, 1, 64) &&
+          isStr(d.complianceItems[0].name, 1, 80) &&
+          d.complianceItems[0].category in ['deduction', 'earning'] &&
+          d.complianceItems[0].amount is number &&
+          d.complianceItems[0].amount >= 0
+        )))) &&
+        (!('totalComplianceEarnings' in d) || (d.totalComplianceEarnings is number && d.totalComplianceEarnings >= 0)) &&
+        (!('totalComplianceDeductions' in d) || (d.totalComplianceDeductions is number && d.totalComplianceDeductions >= 0)) &&
+        d.netPay is number && d.netPay >= 0 &&
+        d.status in ['draft', 'processed', 'paid'] &&
+        isValidId(d.createdByUid) &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidLoan(d) {
+      return d.keys().hasAll(['uid', 'empName', 'branchId', 'amount', 'tenureMonths', 'monthlyEmi', 'reason', 'status', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['uid', 'empName', 'branchId', 'amount', 'tenureMonths', 'monthlyEmi', 'reason', 'status', 'approvedByUid', 'createdAt', 'updatedAt']) &&
+        isValidId(d.uid) &&
+        isStr(d.empName, 1, 120) &&
+        isValidId(d.branchId) &&
+        d.amount is number && d.amount > 0 && d.amount <= 5000000 &&
+        d.tenureMonths is number && d.tenureMonths >= 1 && d.tenureMonths <= 120 &&
+        d.monthlyEmi is number && d.monthlyEmi >= 0 &&
+        isStr(d.reason, 1, 300) &&
+        d.status in ['pending', 'approved', 'declined', 'repaid'] &&
+        (!('approvedByUid' in d) || isStr(d.approvedByUid, 0, 128)) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidLeave(d) {
+      return d.keys().hasAll(['uid', 'empName', 'branchId', 'leaveType', 'startDate', 'endDate', 'reason', 'status', 'createdAt', 'updatedAt']) &&
+        d.keys().hasOnly(['uid', 'empName', 'branchId', 'leaveType', 'startDate', 'endDate', 'reason', 'status', 'reviewedByUid', 'createdAt', 'updatedAt']) &&
+        isValidId(d.uid) &&
+        isStr(d.empName, 1, 120) &&
+        isValidId(d.branchId) &&
+        d.leaveType in ['casual', 'sick', 'earned', 'emergency'] &&
+        isStr(d.startDate, 8, 20) &&
+        isStr(d.endDate, 8, 20) &&
+        isStr(d.reason, 1, 300) &&
+        d.status in ['pending', 'approved', 'declined'] &&
+        (!('reviewedByUid' in d) || isStr(d.reviewedByUid, 0, 128)) &&
+        d.createdAt is timestamp &&
+        d.updatedAt is timestamp;
+    }
+
+    function isValidAppraisal(d) {
+      return d.keys().hasAll(['uid', 'empName', 'branchId', 'cycle', 'score', 'reviewerUid', 'createdAt']) &&
+        d.keys().hasOnly(['uid', 'empName', 'branchId', 'cycle', 'score', 'attendanceScore', 'disciplineScore', 'patrolScore', 'reviewerNotes', 'reviewerUid', 'createdAt']) &&
+        isValidId(d.uid) &&
+        isStr(d.empName, 1, 120) &&
+        isValidId(d.branchId) &&
+        isStr(d.cycle, 2, 40) &&
+        d.score is number && d.score >= 0 && d.score <= 100 &&
+        (!('attendanceScore' in d) || d.attendanceScore is number) &&
+        (!('disciplineScore' in d) || d.disciplineScore is number) &&
+        (!('patrolScore' in d) || d.patrolScore is number) &&
+        (!('reviewerNotes' in d) || isStr(d.reviewerNotes, 0, 600)) &&
+        isValidId(d.reviewerUid) &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidMessage(d) {
+      return d.keys().hasAll(['senderUid', 'senderName', 'type', 'body', 'createdAt']) &&
+        d.keys().hasOnly(['senderUid', 'senderName', 'recipientUid', 'branchId', 'type', 'title', 'body', 'createdAt']) &&
+        isValidId(d.senderUid) &&
+        isStr(d.senderName, 1, 120) &&
+        (!('recipientUid' in d) || isStr(d.recipientUid, 0, 128)) &&
+        (!('branchId' in d) || isStr(d.branchId, 0, 128)) &&
+        d.type in ['direct', 'emergency_broadcast', 'safety_alert'] &&
+        (!('title' in d) || isStr(d.title, 0, 140)) &&
+        isStr(d.body, 1, 1000) &&
+        d.createdAt is timestamp;
+    }
+
+    function isValidNotification(d) {
+      return d.keys().hasAll(['targetUid', 'category', 'title', 'body', 'read', 'createdByUid', 'createdAt']) &&
+        d.keys().hasOnly(['targetUid', 'branchId', 'category', 'title', 'body', 'read', 'createdByUid', 'createdAt']) &&
+        isStr(d.targetUid, 1, 128) &&
+        (!('branchId' in d) || isStr(d.branchId, 0, 128)) &&
+        d.category in ['lead', 'task', 'safety', 'approval', 'payroll'] &&
+        isStr(d.title, 1, 140) &&
+        isStr(d.body, 1, 400) &&
+        d.read is bool &&
+        isValidId(d.createdByUid) &&
+        d.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    // 1. Admins
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isAdmin() && isValidAdminRecord(incoming()) && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // 2. Users (PII-Restricted Profile & Admin-Only RBAC)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin() || isManager());
+      allow list: if isAdmin() || isManager() || (isSignedIn() && existing().uid == request.auth.uid);
+      allow create: if isValidId(userId) && isVerified() && isValidUserAccount(incoming()) &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time && (
+          isAdmin() || (
+            isOwner(userId) &&
+            incoming().uid == request.auth.uid &&
+            incoming().role == 'employee' &&
+            incoming().permissions.size() == 0 &&
+            incoming().status == 'active' &&
+            (!('mobileAppAuthorized' in incoming()) || incoming().mobileAppAuthorized == false)
+          )
+        );
+      allow update: if isValidId(userId) && isVerified() && isValidUserAccount(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isHR() && incoming().role != 'admin' && existing().role != 'admin' && incoming().diff(existing()).affectedKeys().hasOnly(['mobileAppAuthorized', 'preOnboardingDone', 'preOnboardingId', 'preOnboardingByName', 'finalApprovedByUid', 'finalApprovedByRole', 'primaryBranchId', 'branchIds', 'designation', 'department', 'joiningDate', 'assignedDutyHours', 'updatedAt'])) ||
+          (isManager() && incoming().role != 'admin' && existing().role != 'admin' && incoming().diff(existing()).affectedKeys().hasOnly(['assignedDutyHours', 'updatedAt'])) ||
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'avatarUrl', 'biometricEnabled', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+
+      // Isolated Sensitive PII
+      match /private/{docId} {
+        allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isValidId(userId) && isValidId(docId) && isVerified() && isValidUserPrivatePII(incoming()) &&
+          (isOwner(userId) || isAdmin()) && incoming().uid == userId && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(docId) && isVerified() && isValidUserPrivatePII(incoming()) &&
+          (isOwner(userId) || isAdmin()) && incoming().uid == existing().uid && incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['bankAccount', 'ifscCode', 'panNumber', 'address', 'emergencyContact', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(docId) && isAdmin();
+      }
+    }
+
+    // 3. Staff Directory (Non-PII)
+    match /staff_directory/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isActiveMember());
+      allow list: if isAdmin() || isManager() || (isActiveMember() && existing().status in ['active', 'inactive', 'pending']);
+      allow create: if isValidId(userId) && isVerified() && isValidStaffDirectory(incoming()) &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || (isOwner(userId) && incoming().uid == request.auth.uid && incoming().role == 'employee'));
+      allow update: if isValidId(userId) && isVerified() && isValidStaffDirectory(incoming()) &&
+        incoming().uid == existing().uid && incoming().updatedAt == request.time && (
+          isAdmin() ||
+          (isHR() && existing().role != 'admin' && incoming().role != 'admin' && incoming().diff(existing()).affectedKeys().hasOnly(['designation', 'department', 'primaryBranchId', 'status', 'assignedDutyHours', 'updatedAt'])) ||
+          (isManager() && existing().role != 'admin' && incoming().role != 'admin' && incoming().diff(existing()).affectedKeys().hasOnly(['assignedDutyHours', 'updatedAt'])) ||
+          (isOwner(userId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'avatarUrl', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // 4. Settings (Logos, Designations, Departments, Shift Templates, Checklists, Compliance, Safety Protocols)
+    match /settings/{settingId} {
+      allow get: if isValidId(settingId) && isActiveMember();
+      allow list: if isAdmin() || isManager() || (isActiveMember() && existing().key == 'branding');
+      allow create: if isValidId(settingId) && isVerified() && isValidSystemSettings(incoming()) &&
+        incoming().updatedAt == request.time &&
+        isAdmin() && incoming().updatedByUid == request.auth.uid;
+      allow update: if isValidId(settingId) && isVerified() && isValidSystemSettings(incoming()) &&
+        (isAdmin() || !('key' in existing()) || incoming().key == existing().key) &&
+        incoming().updatedAt == request.time &&
+        incoming().updatedByUid == request.auth.uid && (
+          isAdmin() ||
+          ((isHR() || hasPermission('manage_payroll')) && incoming().diff(existing()).affectedKeys().hasOnly([
+            'payrollComplianceItems', 'updatedByUid', 'updatedAt'
+          ])) ||
+          (isManager() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'visitChecklistItems', 'patrolCheckpoints', 'updatedByUid', 'updatedAt'
+          ]))
+        );
+      allow delete: if isValidId(settingId) && isAdmin();
+    }
+
+    // 5. Branches (Multi-location Geofences & QRs - Creation/Setup Admin Panel Only)
+    match /branches/{branchId} {
+      allow get: if isValidId(branchId) && isActiveMember();
+      allow list: if isAdmin() || isManager() || (isActiveMember() && existing().status in ['active', 'inactive']);
+      allow create: if isValidId(branchId) && isVerified() && isValidBranch(incoming()) &&
+        isAdmin() &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isValidId(branchId) && isVerified() && isValidBranch(incoming()) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        isAdmin() &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'code', 'address', 'lat', 'lng', 'radiusMeters', 'qrToken', 'managerUid', 'managerName', 'status', 'updatedAt']);
+      allow delete: if isValidId(branchId) && isAdmin();
+    }
+
+    // 6. Attendance
+    match /attendance/{recordId} {
+      allow get: if isValidId(recordId) && (isAdmin() || isManager() || (isActiveMember() && existing().uid == request.auth.uid) || hasPermission('view_and_download'));
+      allow list: if isAdmin() || isManager() || hasPermission('view_and_download') || (isSignedIn() && existing().uid == request.auth.uid);
+      allow create: if isValidId(recordId) && isVerified() && isValidAttendance(incoming()) &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/branches/$(incoming().branchId)) && (
+          isAdmin() ||
+          hasPermission('manual_attendance') ||
+          (isActiveStaff() && incoming().uid == request.auth.uid && incoming().method != 'manual')
+        );
+      allow update: if isValidId(recordId) && isVerified() && isValidAttendance(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() ||
+          ((isManager() || hasPermission('manual_attendance')) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'checkInTime', 'checkOutTime', 'checkInIso', 'checkOutIso', 'assignedDutyHours', 'workedMinutes', 'workedHours', 'method', 'modifiedBy', 'updatedAt'])) ||
+          (isOwner(existing().uid) && existing().status != 'absent' && (!('checkOutTime' in existing()) || existing().checkOutTime == '') && incoming().diff(existing()).affectedKeys().hasOnly(['checkOutTime', 'checkOutIso', 'checkOutLat', 'checkOutLng', 'checkOutDistanceMeters', 'checkOutWithinGeofence', 'workedMinutes', 'workedHours', 'assignedDutyHours', 'status', 'lastLiveLat', 'lastLiveLng', 'lastLiveLocationAt', 'updatedAt']))
+        );
+      allow delete: if isValidId(recordId) && isAdmin();
+    }
+
+    // 7. Patrol Logs
+    match /patrol_logs/{logId} {
+      allow get: if isValidId(logId) && (isAdmin() || isManager() || hasPermission('view_only') || hasPermission('view_and_download') || (isSignedIn() && existing().guardUid == request.auth.uid));
+      allow list: if isAdmin() || isManager() || hasPermission('view_only') || hasPermission('view_and_download') || (isSignedIn() && existing().guardUid == request.auth.uid);
+      allow create: if isValidId(logId) && isVerified() && isValidPatrolLog(incoming()) &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/branches/$(incoming().branchId)) &&
+        (isAdmin() || (isActiveStaff() && incoming().guardUid == request.auth.uid));
+      allow update: if isValidId(logId) && isVerified() && isValidPatrolLog(incoming()) &&
+        incoming().guardUid == existing().guardUid && incoming().createdAt == existing().createdAt &&
+        isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes']);
+      allow delete: if isValidId(logId) && isAdmin();
+    }
+
+    // 8. Gate Passes
+    match /gate_passes/{passId} {
+      allow get: if isValidId(passId) && isActiveMember();
+      allow list: if isAdmin() || isManager() || (isActiveMember() && existing().status in ['pending', 'approved', 'declined', 'checked_in', 'checked_out']);
+      allow create: if isValidId(passId) && isVerified() && isValidGatePass(incoming()) &&
+        incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/branches/$(incoming().branchId)) &&
+        isActiveMember() && (isAdmin() || isManager() || hasPermission('approve_gate_pass') || incoming().status == 'pending');
+      allow update: if isValidId(passId) && isVerified() && isValidGatePass(incoming()) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            existing().status != 'checked_out' && (
+              (
+                existing().status != 'declined' &&
+                (
+                  isManager() ||
+                  hasPermission('approve_gate_pass') ||
+                  isActiveStaff() ||
+                  (existing().status == 'pending' && isActiveMember() && incoming().status in ['approved', 'declined'])
+                ) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedByName', 'declineReason', 'guardAlertUnread', 'whatsappSent', 'whatsappSentAt', 'updatedAt'])
+              ) || (
+                existing().status == 'declined' &&
+                isActiveStaff() &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['guardAlertUnread', 'updatedAt'])
+              )
+            )
+          )
+        );
+      allow delete: if isValidId(passId) && isAdmin();
+    }
+
+    // 9. Inventory
+    match /inventory/{itemId} {
+      allow get: if isValidId(itemId) && isActiveStaff();
+      allow list: if isAdmin() || isManager() || (isActiveStaff() && existing().condition in ['operational', 'maintenance', 'retired']);
+      allow create: if isValidId(itemId) && isVerified() && isValidInventory(incoming()) &&
+        isActiveStaff() && incoming().updatedByUid == request.auth.uid &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/branches/$(incoming().branchId));
+      allow update: if isValidId(itemId) && isVerified() && isValidInventory(incoming()) &&
+        isActiveStaff() && incoming().createdAt == existing().createdAt &&
+        incoming().updatedByUid == request.auth.uid && incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['quantity', 'assignedToName', 'condition', 'updatedByUid', 'updatedAt']);
+      allow delete: if isValidId(itemId) && isAdmin();
+    }
+
+    // 10. Shifts (Creation & Deletion Admin Panel Only)
+    match /shifts/{shiftId} {
+      allow get: if isValidId(shiftId) && (isAdmin() || isManager() || (isSignedIn() && existing().assignedUid == request.auth.uid));
+      allow list: if isAdmin() || isManager() || (isSignedIn() && existing().assignedUid == request.auth.uid);
+      allow create: if isValidId(shiftId) && isVerified() && isValidShift(incoming()) &&
+        isAdmin() && incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/branches/$(incoming().branchId));
+      allow update: if isValidId(shiftId) && isVerified() && isValidShift(incoming()) &&
+        incoming().createdByUid == existing().createdByUid && incoming().createdAt == existing().createdAt &&
+        (isAdmin() || isManager() || isOwner(existing().assignedUid)) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+      allow delete: if isValidId(shiftId) && isAdmin();
+    }
+
+    // 11. Operational Tasks
+    match /tasks/{taskId} {
+      allow get: if isValidId(taskId) && (isAdmin() || isManager() || (isSignedIn() && (existing().assignedToUid == request.auth.uid || existing().createdByUid == request.auth.uid)));
+      allow list: if isAdmin() || isManager() || (isSignedIn() && (existing().assignedToUid == request.auth.uid || existing().createdByUid == request.auth.uid));
+      allow create: if isValidId(taskId) && isVerified() && isValidTask(incoming()) &&
+        isActiveStaff() && incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/branches/$(incoming().branchId));
+      allow update: if isValidId(taskId) && isVerified() && isValidTask(incoming()) &&
+        incoming().createdByUid == existing().createdByUid && incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || isManager() ||
+          (isOwner(existing().assignedToUid) && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
+      allow delete: if isValidId(taskId) && (isAdmin() || isManager());
+    }
+
+    // 12. CRM Leads
+    match /crm_leads/{leadId} {
+      allow get: if isValidId(leadId) && (isAdmin() || isManager() || (isActiveStaff() && existing().assignedToUid == request.auth.uid));
+      allow list: if isAdmin() || isManager() || (isActiveStaff() && existing().assignedToUid == request.auth.uid);
+      allow create: if isValidId(leadId) && isVerified() && isValidCrmLead(incoming()) &&
+        isActiveStaff() && incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/branches/$(incoming().branchId));
+      allow update: if isValidId(leadId) && isVerified() && isValidCrmLead(incoming()) &&
+        incoming().createdByUid == existing().createdByUid && incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (isAdmin() || isManager() || isOwner(existing().assignedToUid)) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['stage', 'notes', 'estimatedValue', 'assignedToUid', 'assignedToName', 'updatedAt']);
+      allow delete: if isValidId(leadId) && isAdmin();
+    }
+
+    // 13. Site Visits
+    match /site_visits/{visitId} {
+      allow get: if isValidId(visitId) && (isAdmin() || isManager() || hasPermission('view_only') || hasPermission('view_and_download') || (isSignedIn() && existing().agentUid == request.auth.uid));
+      allow list: if isAdmin() || isManager() || hasPermission('view_only') || hasPermission('view_and_download') || (isSignedIn() && existing().agentUid == request.auth.uid);
+      allow create: if isValidId(visitId) && isVerified() && isValidSiteVisit(incoming()) &&
+        isActiveStaff() && incoming().agentUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/branches/$(incoming().branchId));
+      allow update: if isValidId(visitId) && isVerified() && isValidSiteVisit(incoming()) &&
+        incoming().agentUid == existing().agentUid && incoming().createdAt == existing().createdAt &&
+        (isAdmin() || isOwner(existing().agentUid)) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['reportSent', 'actionItems', 'discussionPoints']);
+      allow delete: if isValidId(visitId) && isAdmin();
+    }
+
+    // 14. Pre-Onboarding (Management Team Intake + HR or Super Admin Final Approval Only)
+    match /onboarding/{candidateId} {
+      allow get: if isValidId(candidateId) && (
+        isAdmin() || isHR() || isManagementTeam() ||
+        (isSignedIn() && existing().createdByUid == request.auth.uid) ||
+        (isVerified() && 'email' in request.auth.token && request.auth.token.email is string && existing().email.lower() == request.auth.token.email.lower())
+      );
+      allow list: if isAdmin() || isHR() || isManagementTeam() ||
+        (isSignedIn() && existing().createdByUid == request.auth.uid) ||
+        (isVerified() && 'email' in request.auth.token && request.auth.token.email is string && existing().email.lower() == request.auth.token.email.lower());
+      allow create: if isValidId(candidateId) && isVerified() && isValidOnboarding(incoming()) &&
+        isManagementTeam() && incoming().createdByUid == request.auth.uid &&
+        incoming().status == 'pending_approval' &&
+        (!('preOnboardingDoneByManagement' in incoming()) || incoming().preOnboardingDoneByManagement == true) &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/branches/$(incoming().branchId));
+      allow update: if isValidId(candidateId) && isVerified() && isValidOnboarding(incoming()) &&
+        incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            isHR() &&
+            existing().status == 'pending_approval' &&
+            (!('preOnboardingDoneByManagement' in existing()) || existing().preOnboardingDoneByManagement == true) &&
+            incoming().finalApprovedByRole == 'hr' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'generatedJoiningId', 'generatedTempPass', 'approvedByUid',
+              'finalApprovedByUid', 'finalApprovedByName', 'finalApprovedByRole',
+              'fieldOfficerName', 'fieldOfficerSignatureUrl', 'checklistCompleted', 'updatedAt'
+            ])
+          ) || (
+            existing().status == 'pending_approval' &&
+            isOwner(existing().createdByUid) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['checklistCompleted', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(candidateId) && isAdmin();
+    }
+
+    // 15. Payroll
+    match /payroll/{payslipId} {
+      allow get: if isValidId(payslipId) && (isAdmin() || hasPermission('manage_payroll') || (isSignedIn() && existing().uid == request.auth.uid));
+      allow list: if isAdmin() || hasPermission('manage_payroll') || (isSignedIn() && existing().uid == request.auth.uid);
+      allow create: if isValidId(payslipId) && isVerified() && isValidPayroll(incoming()) &&
+        (isAdmin() || hasPermission('manage_payroll')) &&
+        incoming().createdByUid == request.auth.uid && incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/branches/$(incoming().branchId));
+      allow update: if isValidId(payslipId) && isVerified() && isValidPayroll(incoming()) &&
+        incoming().uid == existing().uid && incoming().createdByUid == existing().createdByUid &&
+        incoming().createdAt == existing().createdAt && (
+          isAdmin() ||
+          (existing().status != 'paid' && hasPermission('manage_payroll') && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'allowances', 'overtimePay', 'taxTds', 'loanEmiDeduction', 'complianceItems', 'totalComplianceEarnings', 'totalComplianceDeductions', 'netPay']))
+        );
+      allow delete: if isValidId(payslipId) && isAdmin();
+    }
+
+    // 16. Loans
+    match /loans/{loanId} {
+      allow get: if isValidId(loanId) && (isAdmin() || isManager() || hasPermission('manage_payroll') || (isSignedIn() && existing().uid == request.auth.uid));
+      allow list: if isAdmin() || isManager() || hasPermission('manage_payroll') || (isSignedIn() && existing().uid == request.auth.uid);
+      allow create: if isValidId(loanId) && isVerified() && isValidLoan(incoming()) &&
+        isActiveStaff() && incoming().uid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/branches/$(incoming().branchId));
+      allow update: if isValidId(loanId) && isVerified() && isValidLoan(incoming()) &&
+        incoming().uid == existing().uid && incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            existing().status == 'pending' &&
+            (isManager() || hasPermission('manage_payroll')) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedByUid', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(loanId) && isAdmin();
+    }
+
+    // 17. Leaves
+    match /leaves/{leaveId} {
+      allow get: if isValidId(leaveId) && (isAdmin() || isManager() || (isSignedIn() && existing().uid == request.auth.uid));
+      allow list: if isAdmin() || isManager() || (isSignedIn() && existing().uid == request.auth.uid);
+      allow create: if isValidId(leaveId) && isVerified() && isValidLeave(incoming()) &&
+        isActiveStaff() && incoming().uid == request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time && incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/branches/$(incoming().branchId));
+      allow update: if isValidId(leaveId) && isVerified() && isValidLeave(incoming()) &&
+        incoming().uid == existing().uid && incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            existing().status == 'pending' && isManager() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedByUid', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(leaveId) && isAdmin();
+    }
+
+    // 18. Appraisals
+    match /appraisals/{appraisalId} {
+      allow get: if isValidId(appraisalId) && (isAdmin() || isManager() || (isSignedIn() && existing().uid == request.auth.uid));
+      allow list: if isAdmin() || isManager() || (isSignedIn() && existing().uid == request.auth.uid);
+      allow create: if isValidId(appraisalId) && isVerified() && isValidAppraisal(incoming()) &&
+        (isAdmin() || isManager()) && incoming().reviewerUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/branches/$(incoming().branchId));
+      allow update: if isValidId(appraisalId) && isVerified() && isValidAppraisal(incoming()) &&
+        incoming().uid == existing().uid && incoming().createdAt == existing().createdAt &&
+        isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['score', 'attendanceScore', 'disciplineScore', 'patrolScore', 'reviewerNotes']);
+      allow delete: if isValidId(appraisalId) && isAdmin();
+    }
+
+    // 19. Messages & Emergency Broadcasts
+    match /messages/{msgId} {
+      allow get: if isValidId(msgId) && isActiveMember() && (
+        isAdmin() || existing().type in ['emergency_broadcast', 'safety_alert'] ||
+        existing().senderUid == request.auth.uid || existing().recipientUid == request.auth.uid
+      );
+      allow list: if isAdmin() || (
+        isActiveMember() && (
+          existing().type in ['emergency_broadcast', 'safety_alert'] ||
+          existing().senderUid == request.auth.uid ||
+          existing().recipientUid == request.auth.uid
+        )
+      );
+      allow create: if isValidId(msgId) && isVerified() && isValidMessage(incoming()) &&
+        isActiveMember() && incoming().senderUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(msgId) && isAdmin();
+    }
+
+    // 20. Push Notifications
+    match /notifications/{notifId} {
+      allow get: if isValidId(notifId) && isActiveMember() && (isAdmin() || existing().targetUid == request.auth.uid || existing().targetUid == 'all');
+      allow list: if isAdmin() || (isActiveMember() && (existing().targetUid == request.auth.uid || existing().targetUid == 'all'));
+      allow create: if isValidId(notifId) && isVerified() && isValidNotification(incoming()) &&
+        isActiveStaff() && incoming().createdByUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(notifId) && isVerified() && isValidNotification(incoming()) &&
+        incoming().createdByUid == existing().createdByUid && incoming().createdAt == existing().createdAt &&
+        (isAdmin() || isOwner(existing().targetUid)) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['read']);
+      allow delete: if isValidId(notifId) && isAdmin();
+    }
+  }
+}

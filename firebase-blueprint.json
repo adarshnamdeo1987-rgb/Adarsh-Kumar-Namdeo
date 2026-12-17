@@ -1,0 +1,577 @@
+{
+  "entities": {
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Authorized super administrator record for SECURISE SERVICES.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "createdAt"]
+    },
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Core user profile, RBAC role, branch assignments, and access permissions.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "empCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "phone": { "type": "string", "minLength": 0, "maxLength": 24 },
+        "role": { "type": "string", "enum": ["admin", "hr", "branch_manager", "supervisor", "guard", "employee", "client"] },
+        "designation": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "primaryBranchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "branchIds": { "type": "array", "description": "Assigned branch IDs (max 20)." },
+        "permissions": { "type": "array", "description": "Granular RBAC permissions (max 15)." },
+        "joiningDate": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "status": { "type": "string", "enum": ["active", "inactive", "pending"] },
+        "salaryBase": { "type": "number" },
+        "avatarUrl": { "type": "string", "maxLength": 150000 },
+        "biometricEnabled": { "type": "boolean" },
+        "mobileAppAuthorized": { "type": "boolean" },
+        "preOnboardingDone": { "type": "boolean" },
+        "preOnboardingId": { "type": "string", "maxLength": 128 },
+        "preOnboardingByName": { "type": "string", "maxLength": 120 },
+        "finalApprovedByUid": { "type": "string", "maxLength": 128 },
+        "finalApprovedByRole": { "type": "string", "enum": ["admin", "hr"] },
+        "assignedDutyHours": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "empCode", "name", "email", "role", "designation", "department", "primaryBranchId", "branchIds", "permissions", "status", "createdAt", "updatedAt"]
+    },
+    "UserPrivatePII": {
+      "title": "UserPrivatePII",
+      "description": "Isolated sensitive PII (bank account, tax PAN, personal address, emergency contact).",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "bankAccount": { "type": "string", "maxLength": 64 },
+        "ifscCode": { "type": "string", "maxLength": 24 },
+        "panNumber": { "type": "string", "maxLength": 24 },
+        "address": { "type": "string", "maxLength": 300 },
+        "emergencyContact": { "type": "string", "maxLength": 80 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "updatedAt"]
+    },
+    "StaffDirectoryEntry": {
+      "title": "StaffDirectoryEntry",
+      "description": "Non-PII operational directory record visible to active staff.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "empCode": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "role": { "type": "string", "enum": ["admin", "hr", "branch_manager", "supervisor", "guard", "employee", "client"] },
+        "designation": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "primaryBranchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["active", "inactive", "pending"] },
+        "avatarUrl": { "type": "string", "maxLength": 150000 },
+        "assignedDutyHours": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "empCode", "name", "role", "designation", "department", "primaryBranchId", "status", "updatedAt"]
+    },
+    "SystemSettings": {
+      "title": "SystemSettings",
+      "description": "Organization branding (web/mobile logo), master designations, departments, and safety protocols.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "companyName": { "type": "string", "maxLength": 120 },
+        "contactEmail": { "type": "string", "maxLength": 160 },
+        "contactPhone": { "type": "string", "maxLength": 32 },
+        "webLogoUrl": { "type": "string", "maxLength": 450000 },
+        "mobileLogoUrl": { "type": "string", "maxLength": 450000 },
+        "designations": { "type": "array" },
+        "departments": { "type": "array" },
+        "protocols": { "type": "array" },
+        "shiftTemplates": { "type": "array" },
+        "payrollComplianceItems": { "type": "array" },
+        "visitChecklistItems": { "type": "array" },
+        "patrolCheckpoints": { "type": "array" },
+        "geofenceAutoLogoutEnabled": { "type": "boolean" },
+        "geofenceAutoLogoutRoles": { "type": "array" },
+        "strictGeofencePunch": { "type": "boolean" },
+        "adminLoginId": { "type": "string", "maxLength": 120 },
+        "adminPasswordHash": { "type": "string", "maxLength": 128 },
+        "adminPanelPassLockEnabled": { "type": "boolean" },
+        "appDownloadUrl": { "type": "string", "maxLength": 500 },
+        "apkDownloadUrl": { "type": "string", "maxLength": 500 },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["key", "updatedByUid", "updatedAt"]
+    },
+    "Branch": {
+      "title": "Branch",
+      "description": "Multi-location branch with geofence coordinates, radius, and QR token.",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "code": { "type": "string", "minLength": 2, "maxLength": 24 },
+        "address": { "type": "string", "minLength": 2, "maxLength": 240 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "radiusMeters": { "type": "number" },
+        "qrToken": { "type": "string", "minLength": 4, "maxLength": 80 },
+        "managerUid": { "type": "string", "maxLength": 128 },
+        "managerName": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["active", "inactive"] },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "code", "address", "lat", "lng", "radiusMeters", "qrToken", "status", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "AttendanceRecord": {
+      "title": "AttendanceRecord",
+      "description": "Daily attendance log supporting live selfie, QR scan, biometric, geofencing, and authorized manual adjustment.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "empName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "empCode": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dateStr": { "type": "string", "minLength": 8, "maxLength": 16 },
+        "checkInTime": { "type": "string", "maxLength": 32 },
+        "checkOutTime": { "type": "string", "maxLength": 32 },
+        "checkInIso": { "type": "string", "maxLength": 40 },
+        "checkOutIso": { "type": "string", "maxLength": 40 },
+        "method": { "type": "string", "enum": ["selfie", "qr", "biometric", "manual", "geofence"] },
+        "status": { "type": "string", "enum": ["present", "absent", "late", "half_day", "in_duty"] },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "withinGeofence": { "type": "boolean" },
+        "distanceMeters": { "type": "number" },
+        "checkOutLat": { "type": "number" },
+        "checkOutLng": { "type": "number" },
+        "checkOutDistanceMeters": { "type": "number" },
+        "checkOutWithinGeofence": { "type": "boolean" },
+        "assignedDutyHours": { "type": "number" },
+        "workedMinutes": { "type": "number" },
+        "workedHours": { "type": "number" },
+        "lastLiveLat": { "type": "number" },
+        "lastLiveLng": { "type": "number" },
+        "lastLiveLocationAt": { "type": "string", "maxLength": 40 },
+        "selfieUrl": { "type": "string", "maxLength": 150000 },
+        "modifiedBy": { "type": "string", "maxLength": 120 },
+        "deviceTimestamp": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "empName", "empCode", "branchId", "dateStr", "method", "status", "withinGeofence", "createdAt", "updatedAt"]
+    },
+    "PatrolLog": {
+      "title": "PatrolLog",
+      "description": "Night patrolling checkpoint log with live GPS geofence verification.",
+      "type": "object",
+      "properties": {
+        "guardUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "guardName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "checkpointName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "qrVerified": { "type": "boolean" },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "withinGeofence": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["verified", "flagged"] },
+        "patrolTime": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["guardUid", "guardName", "branchId", "checkpointName", "qrVerified", "withinGeofence", "status", "patrolTime", "createdAt"]
+    },
+    "GatePass": {
+      "title": "GatePass",
+      "description": "Visitor, vendor, and delivery gate entry record with concern person WhatsApp approval and guard cancellation alerts.",
+      "type": "object",
+      "properties": {
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "passType": { "type": "string", "enum": ["visitor", "vendor", "delivery"] },
+        "visitorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "company": { "type": "string", "maxLength": 120 },
+        "purpose": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "vehicleNo": { "type": "string", "maxLength": 32 },
+        "hostName": { "type": "string", "maxLength": 120 },
+        "concernPersonPhone": { "type": "string", "maxLength": 24 },
+        "whatsappSent": { "type": "boolean" },
+        "whatsappSentAt": { "type": "string", "maxLength": 40 },
+        "qrCode": { "type": "string", "minLength": 4, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["pending", "approved", "declined", "checked_in", "checked_out"] },
+        "approvedByName": { "type": "string", "maxLength": 120 },
+        "declineReason": { "type": "string", "maxLength": 240 },
+        "guardAlertUnread": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["branchId", "passType", "visitorName", "purpose", "qrCode", "status", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Premises security asset and equipment inventory item.",
+      "type": "object",
+      "properties": {
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "serialCode": { "type": "string", "maxLength": 64 },
+        "quantity": { "type": "number" },
+        "assignedToName": { "type": "string", "maxLength": 120 },
+        "condition": { "type": "string", "enum": ["operational", "maintenance", "retired"] },
+        "updatedByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["branchId", "itemName", "category", "quantity", "condition", "updatedByUid", "createdAt", "updatedAt"]
+    },
+    "ShiftSchedule": {
+      "title": "ShiftSchedule",
+      "description": "Multi-shift roster assignment for on-site employees.",
+      "type": "object",
+      "properties": {
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "startTime": { "type": "string", "minLength": 2, "maxLength": 16 },
+        "endTime": { "type": "string", "minLength": 2, "maxLength": 16 },
+        "dutyHours": { "type": "number" },
+        "assignedUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "assignedName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "dateStr": { "type": "string", "minLength": 8, "maxLength": 16 },
+        "status": { "type": "string", "enum": ["scheduled", "active", "completed"] },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["branchId", "title", "startTime", "endTime", "assignedUid", "assignedName", "dateStr", "status", "createdByUid", "createdAt"]
+    },
+    "OperationalTask": {
+      "title": "OperationalTask",
+      "description": "Daily site operational duty and task assignment.",
+      "type": "object",
+      "properties": {
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "description": { "type": "string", "maxLength": 600 },
+        "assignedToUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "assignedToName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "priority": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["pending", "in_progress", "completed"] },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["branchId", "title", "assignedToUid", "assignedToName", "priority", "status", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "CrmLead": {
+      "title": "CrmLead",
+      "description": "Client interaction and sales lead record.",
+      "type": "object",
+      "properties": {
+        "clientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "company": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "phone": { "type": "string", "maxLength": 24 },
+        "email": { "type": "string", "maxLength": 160 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "stage": { "type": "string", "enum": ["new", "contacted", "site_survey", "proposal", "won", "lost"] },
+        "assignedToUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "assignedToName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "estimatedValue": { "type": "number" },
+        "notes": { "type": "string", "maxLength": 600 },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["clientName", "company", "branchId", "stage", "assignedToUid", "assignedToName", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "SiteVisit": {
+      "title": "SiteVisit",
+      "description": "Field agent client meeting log with GPS geo-tag, photo proof, discussion points, and action items.",
+      "type": "object",
+      "properties": {
+        "agentUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "agentName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "clientEmail": { "type": "string", "maxLength": 160 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "photoUrl": { "type": "string", "maxLength": 150000 },
+        "discussionPoints": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "actionItems": { "type": "string", "maxLength": 1000 },
+        "checklistItems": { "type": "array" },
+        "reportSent": { "type": "boolean" },
+        "visitDate": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["agentUid", "agentName", "branchId", "clientName", "discussionPoints", "reportSent", "visitDate", "createdAt"]
+    },
+    "OnboardingCandidate": {
+      "title": "OnboardingCandidate",
+      "description": "Pre-onboarding applicant workflow with 13-point KYC, family, relatives, bank, live photo, documents, dual signatures, and authorized approval.",
+      "type": "object",
+      "properties": {
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "dob": { "type": "string", "maxLength": 24 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "phone": { "type": "string", "minLength": 5, "maxLength": 24 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "designation": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "department": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "joiningDate": { "type": "string", "maxLength": 32 },
+        "aadharNumber": { "type": "string", "maxLength": 32 },
+        "panNumber": { "type": "string", "maxLength": 24 },
+        "pfNumber": { "type": "string", "maxLength": 48 },
+        "esicNumber": { "type": "string", "maxLength": 48 },
+        "previousCompanyName": { "type": "string", "maxLength": 140 },
+        "previousCompanyPhone": { "type": "string", "maxLength": 24 },
+        "fatherName": { "type": "string", "maxLength": 120 },
+        "motherName": { "type": "string", "maxLength": 120 },
+        "wifeName": { "type": "string", "maxLength": 120 },
+        "childrenNames": { "type": "array", "description": "Up to 5 children names." },
+        "familyAddress": { "type": "string", "maxLength": 320 },
+        "emergencyContact": { "type": "string", "maxLength": 32 },
+        "nomineeName": { "type": "string", "maxLength": 120 },
+        "nomineePercentage": { "type": "number" },
+        "relatives": { "type": "array", "description": "Two emergency/character reference relatives." },
+        "policeVerificationAvailable": { "type": "boolean" },
+        "idDocNumber": { "type": "string", "maxLength": 64 },
+        "employeePhotoUrl": { "type": "string", "maxLength": 150000 },
+        "documents": { "type": "array", "description": "Captured or uploaded applicant documents (max 6)." },
+        "bankAccountNumber": { "type": "string", "maxLength": 40 },
+        "ifscCode": { "type": "string", "maxLength": 24 },
+        "bankName": { "type": "string", "maxLength": 120 },
+        "bankBranchName": { "type": "string", "maxLength": 120 },
+        "employeeSignatureUrl": { "type": "string", "maxLength": 100000 },
+        "fieldOfficerName": { "type": "string", "maxLength": 120 },
+        "fieldOfficerSignatureUrl": { "type": "string", "maxLength": 100000 },
+        "checklistCompleted": { "type": "array" },
+        "status": { "type": "string", "enum": ["pending_approval", "approved", "declined"] },
+        "generatedJoiningId": { "type": "string", "maxLength": 32 },
+        "generatedTempPass": { "type": "string", "maxLength": 32 },
+        "approvedByUid": { "type": "string", "maxLength": 128 },
+        "preOnboardingDoneByManagement": { "type": "boolean" },
+        "preOnboardingByUid": { "type": "string", "maxLength": 128 },
+        "preOnboardingByName": { "type": "string", "maxLength": 120 },
+        "preOnboardingByRole": { "type": "string", "maxLength": 40 },
+        "finalApprovedByUid": { "type": "string", "maxLength": 128 },
+        "finalApprovedByName": { "type": "string", "maxLength": 120 },
+        "finalApprovedByRole": { "type": "string", "enum": ["admin", "hr"] },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fullName", "email", "phone", "branchId", "designation", "department", "status", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "PayrollSlip": {
+      "title": "PayrollSlip",
+      "description": "Monthly payroll record with automated tax/PF deductions and loan EMI deductions.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "empName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "empCode": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "monthStr": { "type": "string", "minLength": 4, "maxLength": 20 },
+        "presentDays": { "type": "number" },
+        "basicPay": { "type": "number" },
+        "allowances": { "type": "number" },
+        "overtimePay": { "type": "number" },
+        "pfDeduction": { "type": "number" },
+        "taxTds": { "type": "number" },
+        "loanEmiDeduction": { "type": "number" },
+        "complianceItems": { "type": "array" },
+        "totalComplianceEarnings": { "type": "number" },
+        "totalComplianceDeductions": { "type": "number" },
+        "netPay": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "processed", "paid"] },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "empName", "empCode", "branchId", "monthStr", "basicPay", "netPay", "status", "createdByUid", "createdAt"]
+    },
+    "LoanRequest": {
+      "title": "LoanRequest",
+      "description": "Employee loan application and EMI schedule record.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "empName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "amount": { "type": "number" },
+        "tenureMonths": { "type": "number" },
+        "monthlyEmi": { "type": "number" },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending", "approved", "declined", "repaid"] },
+        "approvedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "empName", "branchId", "amount", "tenureMonths", "monthlyEmi", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "LeaveRequest": {
+      "title": "LeaveRequest",
+      "description": "Employee time-off / leave request.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "empName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "leaveType": { "type": "string", "enum": ["casual", "sick", "earned", "emergency"] },
+        "startDate": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "endDate": { "type": "string", "minLength": 8, "maxLength": 20 },
+        "reason": { "type": "string", "minLength": 1, "maxLength": 300 },
+        "status": { "type": "string", "enum": ["pending", "approved", "declined"] },
+        "reviewedByUid": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "empName", "branchId", "leaveType", "startDate", "endDate", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "AppraisalRecord": {
+      "title": "AppraisalRecord",
+      "description": "Employee performance appraisal evaluation.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "empName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "branchId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "cycle": { "type": "string", "minLength": 2, "maxLength": 40 },
+        "score": { "type": "number" },
+        "attendanceScore": { "type": "number" },
+        "disciplineScore": { "type": "number" },
+        "patrolScore": { "type": "number" },
+        "reviewerNotes": { "type": "string", "maxLength": 600 },
+        "reviewerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "empName", "branchId", "cycle", "score", "reviewerUid", "createdAt"]
+    },
+    "CommMessage": {
+      "title": "CommMessage",
+      "description": "Direct messages and emergency alert broadcasts.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "recipientUid": { "type": "string", "maxLength": 128 },
+        "branchId": { "type": "string", "maxLength": 128 },
+        "type": { "type": "string", "enum": ["direct", "emergency_broadcast", "safety_alert"] },
+        "title": { "type": "string", "maxLength": 140 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderUid", "senderName", "type", "body", "createdAt"]
+    },
+    "PushNotification": {
+      "title": "PushNotification",
+      "description": "In-app push notification for lead assignments, task reminders, and safety updates.",
+      "type": "object",
+      "properties": {
+        "targetUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "branchId": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "enum": ["lead", "task", "safety", "approval", "payroll"] },
+        "title": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 400 },
+        "read": { "type": "boolean" },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetUid", "category", "title", "body", "read", "createdByUid", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Super admin registry."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "User RBAC profile, branch assignments, and permission matrix."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivatePII" },
+      "description": "Isolated sensitive PII subcollection."
+    },
+    "/staff_directory/{userId}": {
+      "schema": { "$ref": "#/entities/StaffDirectoryEntry" },
+      "description": "Non-PII operational directory."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/SystemSettings" },
+      "description": "Branding logos, designations, departments, and safety protocols."
+    },
+    "/branches/{branchId}": {
+      "schema": { "$ref": "#/entities/Branch" },
+      "description": "Multi-branch locations, geofences, and QR tokens."
+    },
+    "/attendance/{recordId}": {
+      "schema": { "$ref": "#/entities/AttendanceRecord" },
+      "description": "Employee attendance logs."
+    },
+    "/patrol_logs/{logId}": {
+      "schema": { "$ref": "#/entities/PatrolLog" },
+      "description": "Security guard night patrol checkpoint logs."
+    },
+    "/gate_passes/{passId}": {
+      "schema": { "$ref": "#/entities/GatePass" },
+      "description": "Visitor and delivery gate pass records."
+    },
+    "/inventory/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Premises inventory tracking."
+    },
+    "/shifts/{shiftId}": {
+      "schema": { "$ref": "#/entities/ShiftSchedule" },
+      "description": "On-site multi-shift schedules."
+    },
+    "/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/OperationalTask" },
+      "description": "Operational tasks across sites."
+    },
+    "/crm_leads/{leadId}": {
+      "schema": { "$ref": "#/entities/CrmLead" },
+      "description": "Sales leads and client CRM pipeline."
+    },
+    "/site_visits/{visitId}": {
+      "schema": { "$ref": "#/entities/SiteVisit" },
+      "description": "Field agent client site visit logs."
+    },
+    "/onboarding/{candidateId}": {
+      "schema": { "$ref": "#/entities/OnboardingCandidate" },
+      "description": "Pre-onboarding and approval queue."
+    },
+    "/payroll/{payslipId}": {
+      "schema": { "$ref": "#/entities/PayrollSlip" },
+      "description": "Monthly salary slips and tax deductions."
+    },
+    "/loans/{loanId}": {
+      "schema": { "$ref": "#/entities/LoanRequest" },
+      "description": "Employee loan applications and EMI schedules."
+    },
+    "/leaves/{leaveId}": {
+      "schema": { "$ref": "#/entities/LeaveRequest" },
+      "description": "Time-off and leave requests."
+    },
+    "/appraisals/{appraisalId}": {
+      "schema": { "$ref": "#/entities/AppraisalRecord" },
+      "description": "Performance appraisal records."
+    },
+    "/messages/{msgId}": {
+      "schema": { "$ref": "#/entities/CommMessage" },
+      "description": "Direct messaging and emergency broadcasts."
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/PushNotification" },
+      "description": "Push and in-app notification feed."
+    }
+  }
+}

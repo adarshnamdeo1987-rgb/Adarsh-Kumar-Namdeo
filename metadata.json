@@ -1,0 +1,6 @@
+{
+  "name": "SECURISE SERVICES",
+  "description": "Enterprise HRMS, biometric & live-selfie attendance, multi-branch geofencing, night patrolling, gate pass, payroll, and field CRM platform for SECURISE SERVICES.",
+  "requestFramePermissions": ["camera", "geolocation"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
