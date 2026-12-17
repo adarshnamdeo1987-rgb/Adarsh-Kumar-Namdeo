@@ -3202,6 +3202,19 @@ function MainApplication() {
               companyName={settings.companyName}
               companyEmail={settings.contactEmail}
               companyPhone={settings.contactPhone}
+              onCreateBranch={
+                currentUser.role === 'admin' ? handleCreateBranch : undefined
+              }
+              onUpdateBranchRadius={
+                currentUser.role === 'admin'
+                  ? handleUpdateBranchRadius
+                  : undefined
+              }
+              onUpdateBranchLocation={
+                currentUser.role === 'admin'
+                  ? handleUpdateBranchLocation
+                  : undefined
+              }
             />
           )}
 

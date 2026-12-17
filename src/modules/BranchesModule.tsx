@@ -11,7 +11,7 @@ import {
   exportCsv,
   generateQrDataUrl,
 } from '../utils/helpers';
-import { BranchGoogleMap } from '../components/BranchGoogleMap';
+import { BranchCreationWorkspace } from '../components/BranchCreationWorkspace';
 
 interface BranchesModuleProps {
   currentUser: UserAccount;
@@ -21,6 +21,17 @@ interface BranchesModuleProps {
   companyName: string;
   companyEmail: string;
   companyPhone: string;
+  onCreateBranch?: (
+    data: Omit<Branch, 'id' | 'createdByUid' | 'createdAt' | 'updatedAt'>
+  ) => Promise<void>;
+  onUpdateBranchRadius?: (
+    branchId: string,
+    radiusMeters: number
+  ) => Promise<void>;
+  onUpdateBranchLocation?: (
+    branchId: string,
+    location: { address: string; lat: number; lng: number }
+  ) => Promise<void>;
 }
 
 export const BranchesModule: React.FC<BranchesModuleProps> = ({
@@ -31,6 +42,9 @@ export const BranchesModule: React.FC<BranchesModuleProps> = ({
   companyName,
   companyEmail,
   companyPhone,
+  onCreateBranch,
+  onUpdateBranchRadius,
+  onUpdateBranchLocation,
 }) => {
   const [selectedBranchId, setSelectedBranchId] = useState<string>(
     branches[0]?.id || ''
@@ -135,19 +149,21 @@ export const BranchesModule: React.FC<BranchesModuleProps> = ({
           <ShieldCheck className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
           <span>
             {currentUser.role === 'admin'
-              ? 'Create branches & assign staff in Admin Panel'
+              ? 'Find or mark any spot on the map below to set radius & create branches'
               : 'Branch setup & assignments are managed by Super Admin'}
           </span>
         </div>
       </div>
 
-      <BranchGoogleMap
+      <BranchCreationWorkspace
+        currentUser={currentUser}
         branches={branches}
         selectedBranchId={selectedBranch?.id}
         onSelectBranch={(id) => setSelectedBranchId(id)}
-        heightClassName="h-[360px] sm:h-[400px]"
-        title="Live Branches Area Map & Google Maps Search"
-        subtitle="Inspect active branch geofence boundaries on Google Maps, click any pin to select a branch, or search an exact Google Maps address."
+        onCreateBranch={onCreateBranch}
+        onUpdateBranchRadius={onUpdateBranchRadius}
+        onUpdateBranchLocation={onUpdateBranchLocation}
+        mapHeightClassName="h-[360px] sm:h-[420px]"
       />
 
       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6">
