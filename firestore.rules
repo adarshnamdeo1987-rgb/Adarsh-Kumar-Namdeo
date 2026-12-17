@@ -278,6 +278,7 @@ service cloud.firestore {
           'branchId', 'passType', 'visitorName', 'phone', 'company', 'purpose', 'vehicleNo',
           'hostName', 'concernPersonPhone', 'whatsappSent', 'whatsappSentAt', 'qrCode',
           'status', 'approvedByName', 'declineReason', 'guardAlertUnread',
+          'checkInTime', 'checkOutTime', 'checkInByName', 'checkOutByName',
           'createdByUid', 'createdAt', 'updatedAt'
         ]) &&
         isValidId(d.branchId) &&
@@ -296,6 +297,10 @@ service cloud.firestore {
         (!('approvedByName' in d) || isStr(d.approvedByName, 0, 120)) &&
         (!('declineReason' in d) || isStr(d.declineReason, 0, 240)) &&
         (!('guardAlertUnread' in d) || d.guardAlertUnread is bool) &&
+        (!('checkInTime' in d) || isStr(d.checkInTime, 0, 40)) &&
+        (!('checkOutTime' in d) || isStr(d.checkOutTime, 0, 40)) &&
+        (!('checkInByName' in d) || isStr(d.checkInByName, 0, 120)) &&
+        (!('checkOutByName' in d) || isStr(d.checkOutByName, 0, 120)) &&
         isValidId(d.createdByUid) &&
         d.createdAt is timestamp &&
         d.updatedAt is timestamp;
@@ -745,7 +750,11 @@ service cloud.firestore {
                   isActiveStaff() ||
                   (existing().status == 'pending' && isActiveMember() && incoming().status in ['approved', 'declined'])
                 ) &&
-                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedByName', 'declineReason', 'guardAlertUnread', 'whatsappSent', 'whatsappSentAt', 'updatedAt'])
+                incoming().diff(existing()).affectedKeys().hasOnly([
+                  'status', 'approvedByName', 'declineReason', 'guardAlertUnread',
+                  'whatsappSent', 'whatsappSentAt', 'checkInTime', 'checkOutTime',
+                  'checkInByName', 'checkOutByName', 'updatedAt'
+                ])
               ) || (
                 existing().status == 'declined' &&
                 isActiveStaff() &&

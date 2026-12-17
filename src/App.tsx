@@ -906,6 +906,17 @@ function MainApplication() {
     }
 
     // 7. Gate Passes
+    const tsMs = (val: unknown): number => {
+      if (!val) return 0;
+      if (typeof val === 'object' && val !== null && 'toMillis' in val && typeof (val as { toMillis: () => number }).toMillis === 'function') {
+        return (val as { toMillis: () => number }).toMillis();
+      }
+      if (typeof val === 'string') {
+        const ms = Date.parse(val);
+        return Number.isFinite(ms) ? ms : 0;
+      }
+      return 0;
+    };
     unsubs.push(
       onSnapshot(
         query(
@@ -920,12 +931,16 @@ function MainApplication() {
           limit(80)
         ),
         (snap) => {
-          setGatePasses(
-            snap.docs.map((d) => ({
-              id: d.id,
-              ...(d.data() as Omit<GatePass, 'id'>),
-            }))
+          const list = snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<GatePass, 'id'>),
+          }));
+          list.sort(
+            (a, b) =>
+              Math.max(tsMs(b.updatedAt), tsMs(b.createdAt)) -
+              Math.max(tsMs(a.updatedAt), tsMs(a.createdAt))
           );
+          setGatePasses(list);
         },
         (err) => handleFirestoreError(err, OperationType.LIST, 'gate_passes')
       )
@@ -2084,11 +2099,23 @@ function MainApplication() {
   ) => {
     try {
       const targetPass = gatePasses.find((g) => g.id === passId);
+      const actorName = (currentUser.name || 'Security Staff').slice(0, 120);
+      const nowIso = new Date().toISOString();
       const updatePayload: Record<string, unknown> = {
         status,
-        approvedByName: currentUser.name,
         updatedAt: serverTimestamp(),
       };
+      if (status === 'approved' || status === 'declined') {
+        updatePayload.approvedByName = actorName;
+      }
+      if (status === 'checked_in') {
+        updatePayload.checkInTime = nowIso;
+        updatePayload.checkInByName = actorName;
+      }
+      if (status === 'checked_out') {
+        updatePayload.checkOutTime = nowIso;
+        updatePayload.checkOutByName = actorName;
+      }
       if (status === 'declined') {
         updatePayload.declineReason = (
           declineReason || 'Declined by concern person'
@@ -2096,9 +2123,9 @@ function MainApplication() {
         updatePayload.guardAlertUnread = true;
       }
       await updateDoc(doc(db, 'gate_passes', passId), updatePayload);
+      const who = targetPass?.visitorName || 'Visitor';
+      const typeLbl = (targetPass?.passType || 'visitor').toUpperCase();
       if (status === 'declined') {
-        const who = targetPass?.visitorName || 'Visitor';
-        const typeLbl = (targetPass?.passType || 'visitor').toUpperCase();
         const concernInfo =
           targetPass?.hostName ||
           targetPass?.concernPersonPhone ||
@@ -2113,11 +2140,25 @@ function MainApplication() {
         showToast(
           `Gate pass declined — ${typeLbl.toLowerCase()} entry cancelled & guards notified!`
         );
+      } else if (status === 'approved') {
+        showToast(
+          `${typeLbl} pass approved for ${who} — ready for Gate Check In.`
+        );
+      } else if (status === 'checked_in') {
+        showToast(`${typeLbl} ${who} checked in at gate.`);
+      } else if (status === 'checked_out') {
+        showToast(`${typeLbl} ${who} checked out from premises.`);
       } else {
         showToast(`Gate pass marked ${status.replace('_', ' ')}.`);
       }
     } catch (err) {
-      handleFirestoreError(err, OperationType.UPDATE, `gate_passes/${passId}`);
+      console.error('Gate pass update error:', err);
+      const msg = err instanceof Error ? err.message : String(err);
+      showToast(
+        msg.toLowerCase().includes('permission')
+          ? 'Gate pass update denied — ensure your staff account is active and verified.'
+          : `Unable to update gate pass status: ${msg}`
+      );
     }
   };
 

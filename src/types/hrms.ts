@@ -210,6 +210,10 @@ export interface GatePass {
   approvedByName?: string;
   declineReason?: string;
   guardAlertUnread?: boolean;
+  checkInTime?: string;
+  checkOutTime?: string;
+  checkInByName?: string;
+  checkOutByName?: string;
   createdByUid: string;
   createdAt?: unknown;
   updatedAt?: unknown;

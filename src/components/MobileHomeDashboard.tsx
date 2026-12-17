@@ -29,6 +29,7 @@ import {
   MessageSquare,
   Power,
   UserCheck,
+  LogIn,
 } from 'lucide-react';
 import {
   ActiveTab,
@@ -621,6 +622,7 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
   const [showApkGuideModal, setShowApkGuideModal] = useState(false);
   const [selectedEmployeeForDetails, setSelectedEmployeeForDetails] =
     useState<OnboardingCandidate | null>(null);
+  const [updatingPassId, setUpdatingPassId] = useState<string | null>(null);
 
   const portalUrl = useMemo(
     () => resolveAppBaseUrl(appDownloadUrl),
@@ -761,6 +763,13 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
     () => gatePasses.filter((g) => g.status === 'pending'),
     [gatePasses]
   );
+  const activeGateCheckList = useMemo(
+    () =>
+      gatePasses.filter(
+        (g) => g.status === 'approved' || g.status === 'checked_in'
+      ),
+    [gatePasses]
+  );
   const pendingOnboarding = useMemo(
     () => onboarding.filter((o) => o.status === 'pending_approval'),
     [onboarding]
@@ -788,11 +797,26 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
     currentUser.role === 'branch_manager' ||
     currentUser.role === 'supervisor' ||
     currentUser.permissions.includes('approve_gate_pass');
+  const canCheckInOutGate =
+    !isClient || currentUser.permissions.includes('approve_gate_pass');
   const canApproveHr =
     currentUser.role === 'admin' ||
     currentUser.role === 'hr' ||
     currentUser.role === 'branch_manager' ||
     currentUser.role === 'supervisor';
+
+  const handleGateAction = async (
+    passId: string,
+    nextStatus: GatePass['status'],
+    reason?: string
+  ) => {
+    setUpdatingPassId(passId);
+    try {
+      await onUpdateGatePassStatus(passId, nextStatus, reason);
+    } finally {
+      setUpdatingPassId((prev) => (prev === passId ? null : prev));
+    }
+  };
 
   const emergencyAlert = useMemo(
     () =>
@@ -1296,10 +1320,17 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
           <button
             type="button"
             onClick={() => onNavigateSubTab('patrol_gate', 'gate')}
-            className="min-h-[44px] flex items-center gap-2 rounded-xl border border-slate-200 dark:border-slate-800 px-3 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
+            className="min-h-[44px] flex items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 px-3 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
           >
-            <QrCode className="w-4 h-4 text-red-500 shrink-0" />
-            <span className="truncate">Gate Pass & Patrol</span>
+            <span className="flex items-center gap-2 min-w-0">
+              <QrCode className="w-4 h-4 text-red-500 shrink-0" />
+              <span className="truncate">Gate Pass & Patrol</span>
+            </span>
+            {activeGateCheckList.length > 0 && (
+              <span className="rounded-full bg-blue-600 text-white text-[10px] font-bold px-1.5 leading-4 shrink-0 tabular-nums">
+                {activeGateCheckList.length}
+              </span>
+            )}
           </button>
           <button
             type="button"
@@ -1394,6 +1425,7 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
 
             <div className="flex-1 overflow-y-auto p-4 space-y-3 text-xs">
               {totalPendingApprovals === 0 &&
+              activeGateCheckList.length === 0 &&
               (isClient || approvedOnboardingRecent.length === 0) ? (
                 <p className="py-8 text-center text-slate-500 dark:text-slate-400">
                   No pending onboarding, gate pass, leave, or loan requests.
@@ -1480,24 +1512,24 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
-                            onClick={() =>
-                              onUpdateGatePassStatus(gp.id, 'approved')
-                            }
-                            className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-600 text-white font-semibold"
+                            disabled={updatingPassId === gp.id}
+                            onClick={() => handleGateAction(gp.id, 'approved')}
+                            className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1 rounded-lg bg-emerald-600 text-white font-semibold disabled:opacity-50"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             Approve
                           </button>
                           <button
                             type="button"
+                            disabled={updatingPassId === gp.id}
                             onClick={() =>
-                              onUpdateGatePassStatus(
+                              handleGateAction(
                                 gp.id,
                                 'declined',
                                 'Declined on Mobile'
                               )
                             }
-                            className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1 rounded-lg border border-red-300 text-red-600 font-medium"
+                            className="flex-1 min-h-[40px] inline-flex items-center justify-center gap-1 rounded-lg border border-red-300 text-red-600 font-medium disabled:opacity-50"
                           >
                             <XCircle className="w-3.5 h-3.5" />
                             Decline
@@ -1506,6 +1538,89 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
                       )}
                     </div>
                   ))}
+
+                  {activeGateCheckList.length > 0 && (
+                    <div className="pt-1 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-400">
+                          Approved Gate Entries · Check In / Check Out ({activeGateCheckList.length})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setShowApprovalsSheet(false);
+                            onNavigateSubTab('patrol_gate', 'gate');
+                          }}
+                          className="text-[11px] font-semibold text-blue-600 dark:text-blue-400"
+                        >
+                          All Gate Passes
+                        </button>
+                      </div>
+                      {activeGateCheckList.map((gp) => (
+                        <div
+                          key={gp.id}
+                          className="rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/40 dark:bg-blue-950/20 p-3 space-y-2"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] text-slate-500 dark:text-slate-400 uppercase font-semibold">
+                              {gp.passType} · {gp.qrCode}
+                            </span>
+                            <span
+                              className={`rounded px-2 py-0.5 text-[10px] font-semibold capitalize ${
+                                gp.status === 'checked_in'
+                                  ? 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
+                                  : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                              }`}
+                            >
+                              {gp.status.replace('_', ' ')}
+                            </span>
+                          </div>
+                          <div className="text-sm font-semibold text-slate-900 dark:text-white">
+                            {gp.visitorName}
+                            {gp.company ? ` (${gp.company})` : ''}
+                          </div>
+                          <div className="text-slate-600 dark:text-slate-300">
+                            {gp.purpose}
+                            {gp.vehicleNo ? ` · Vehicle: ${gp.vehicleNo}` : ''}
+                          </div>
+                          {canCheckInOutGate && (
+                            <div className="pt-0.5">
+                              {gp.status === 'approved' && (
+                                <button
+                                  type="button"
+                                  disabled={updatingPassId === gp.id}
+                                  onClick={() =>
+                                    handleGateAction(gp.id, 'checked_in')
+                                  }
+                                  className="w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 text-white font-semibold disabled:opacity-50"
+                                >
+                                  <LogIn className="w-4 h-4" />
+                                  {updatingPassId === gp.id
+                                    ? 'Checking In...'
+                                    : 'Check In'}
+                                </button>
+                              )}
+                              {gp.status === 'checked_in' && (
+                                <button
+                                  type="button"
+                                  disabled={updatingPassId === gp.id}
+                                  onClick={() =>
+                                    handleGateAction(gp.id, 'checked_out')
+                                  }
+                                  className="w-full min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 dark:bg-blue-600 text-white font-semibold disabled:opacity-50"
+                                >
+                                  <LogOut className="w-4 h-4" />
+                                  {updatingPassId === gp.id
+                                    ? 'Checking Out...'
+                                    : 'Check Out'}
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
 
                   {!isClient &&
                     pendingLeaves.map((lv) => (

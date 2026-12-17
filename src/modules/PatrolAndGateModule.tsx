@@ -13,6 +13,11 @@ import {
   Plus,
   Trash2,
   Download,
+  CheckCircle2,
+  LogIn,
+  LogOut,
+  Search,
+  Clock,
 } from 'lucide-react';
 import {
   Branch,
@@ -128,6 +133,11 @@ export const PatrolAndGateModule: React.FC<PatrolAndGateModuleProps> = ({
     approvalUrl: string;
   } | null>(null);
   const [copiedPassId, setCopiedPassId] = useState<string | null>(null);
+  const [gateFilter, setGateFilter] = useState<
+    'all' | 'approved' | 'checked_in' | 'pending' | 'closed'
+  >('all');
+  const [gateSearch, setGateSearch] = useState('');
+  const [updatingPassId, setUpdatingPassId] = useState<string | null>(null);
 
   // Inventory Form
   const [itemName, setItemName] = useState('');
@@ -140,6 +150,38 @@ export const PatrolAndGateModule: React.FC<PatrolAndGateModuleProps> = ({
   const canManageCheckpoints =
     Boolean(onSavePatrolCheckpoints) &&
     ['admin', 'hr', 'branch_manager', 'supervisor'].includes(currentUser.role);
+  const canVerifyGatePass =
+    currentUser.role === 'client' ||
+    ['admin', 'hr', 'branch_manager', 'supervisor'].includes(currentUser.role) ||
+    currentUser.permissions.includes('approve_gate_pass');
+  const canCheckInOutGate =
+    currentUser.role !== 'client' ||
+    currentUser.permissions.includes('approve_gate_pass');
+
+  const handleGateAction = async (
+    passId: string,
+    nextStatus: GatePass['status'],
+    reason?: string
+  ) => {
+    setUpdatingPassId(passId);
+    try {
+      await onUpdateGatePassStatus(passId, nextStatus, reason);
+    } finally {
+      setUpdatingPassId((prev) => (prev === passId ? null : prev));
+    }
+  };
+
+  const formatPassTime = (iso?: string) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleString([], {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
 
   const availableCheckpoints = useMemo(
     () =>
@@ -441,6 +483,45 @@ export const PatrolAndGateModule: React.FC<PatrolAndGateModuleProps> = ({
   const focusedPass = focusedGatePassId
     ? gatePasses.find((g) => g.id === focusedGatePassId) || null
     : null;
+
+  const gateCounts = useMemo(() => {
+    let approved = 0;
+    let checkedIn = 0;
+    let pending = 0;
+    let closed = 0;
+    for (const g of gatePasses) {
+      if (g.status === 'approved') approved++;
+      else if (g.status === 'checked_in') checkedIn++;
+      else if (g.status === 'pending') pending++;
+      else closed++;
+    }
+    return { approved, checkedIn, pending, closed };
+  }, [gatePasses]);
+
+  const filteredGatePasses = useMemo(() => {
+    const q = gateSearch.trim().toLowerCase();
+    return gatePasses.filter((gp) => {
+      if (gateFilter === 'approved' && gp.status !== 'approved') return false;
+      if (gateFilter === 'checked_in' && gp.status !== 'checked_in') return false;
+      if (gateFilter === 'pending' && gp.status !== 'pending') return false;
+      if (
+        gateFilter === 'closed' &&
+        gp.status !== 'checked_out' &&
+        gp.status !== 'declined'
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        gp.visitorName.toLowerCase().includes(q) ||
+        (gp.company || '').toLowerCase().includes(q) ||
+        (gp.vehicleNo || '').toLowerCase().includes(q) ||
+        (gp.qrCode || '').toLowerCase().includes(q) ||
+        (gp.hostName || '').toLowerCase().includes(q) ||
+        gp.passType.toLowerCase().includes(q)
+      );
+    });
+  }, [gatePasses, gateFilter, gateSearch]);
 
   return (
     <div className="space-y-6">
@@ -802,9 +883,9 @@ export const PatrolAndGateModule: React.FC<PatrolAndGateModuleProps> = ({
             </div>
           )}
 
-          {/* Focused Gate Pass Info Card (Verification handled in Command Dashboard) */}
+          {/* Focused Gate Pass Info Card with Check-In / Check-Out & Approval Actions */}
           {focusedPass && (
-            <div className="rounded-xl border-2 border-blue-500 bg-blue-50/70 dark:bg-blue-950/40 p-5 space-y-2.5">
+            <div className="rounded-xl border-2 border-blue-500 bg-blue-50/70 dark:bg-blue-950/40 p-5 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs font-bold uppercase tracking-wider text-blue-700 dark:text-blue-300">
                   Gate Pass Reference · {focusedPass.qrCode}
@@ -838,16 +919,81 @@ export const PatrolAndGateModule: React.FC<PatrolAndGateModuleProps> = ({
                   {focusedPass.concernPersonPhone || 'N/A'})
                 </div>
               </div>
-              <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                Status:{' '}
-                <span className="uppercase">
-                  {focusedPass.status === 'pending'
-                    ? 'Pending Verification in Command Dashboard'
-                    : focusedPass.status === 'declined'
-                    ? 'ENTRY CANCELLED (DECLINED)'
-                    : focusedPass.status.replace('_', ' ')}
-                </span>
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+                <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Status:{' '}
+                  <span className="uppercase">
+                    {focusedPass.status === 'pending'
+                      ? 'Pending Approval'
+                      : focusedPass.status === 'declined'
+                      ? 'ENTRY CANCELLED (DECLINED)'
+                      : focusedPass.status.replace('_', ' ')}
+                  </span>
+                  {focusedPass.checkInTime && (
+                    <span className="ml-2 font-normal text-slate-500">
+                      · In: {formatPassTime(focusedPass.checkInTime)}
+                    </span>
+                  )}
+                  {focusedPass.checkOutTime && (
+                    <span className="ml-2 font-normal text-slate-500">
+                      · Out: {formatPassTime(focusedPass.checkOutTime)}
+                    </span>
+                  )}
+                </p>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {focusedPass.status === 'pending' && canVerifyGatePass && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={updatingPassId === focusedPass.id}
+                        onClick={() => handleGateAction(focusedPass.id, 'approved')}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Approve Entry
+                      </button>
+                      <button
+                        type="button"
+                        disabled={updatingPassId === focusedPass.id}
+                        onClick={() =>
+                          handleGateAction(
+                            focusedPass.id,
+                            'declined',
+                            'Declined at Gate Desk'
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-red-300 dark:border-red-800 px-3 py-1.5 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 disabled:opacity-50"
+                      >
+                        <Ban className="w-3.5 h-3.5" />
+                        Decline
+                      </button>
+                    </>
+                  )}
+                  {focusedPass.status === 'approved' && canCheckInOutGate && (
+                    <button
+                      type="button"
+                      disabled={updatingPassId === focusedPass.id}
+                      onClick={() => handleGateAction(focusedPass.id, 'checked_in')}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                    >
+                      <LogIn className="w-3.5 h-3.5" />
+                      {updatingPassId === focusedPass.id ? 'Checking In...' : 'Check In'}
+                    </button>
+                  )}
+                  {focusedPass.status === 'checked_in' && canCheckInOutGate && (
+                    <button
+                      type="button"
+                      disabled={updatingPassId === focusedPass.id}
+                      onClick={() => handleGateAction(focusedPass.id, 'checked_out')}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-blue-600 px-4 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      {updatingPassId === focusedPass.id ? 'Checking Out...' : 'Check Out'}
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
           )}
 
@@ -1015,12 +1161,50 @@ export const PatrolAndGateModule: React.FC<PatrolAndGateModuleProps> = ({
               </button>
             </form>
 
-            <div className="lg:col-span-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6">
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-white mb-4">
-                Gate Entry Records & Concern Person Authorizations ({gatePasses.length})
-              </h3>
+            <div className="lg:col-span-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                  Gate Entry Records & Check-In / Check-Out ({filteredGatePasses.length})
+                </h3>
+                <div className="relative w-full sm:w-60">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={gateSearch}
+                    onChange={(e) => setGateSearch(e.target.value)}
+                    placeholder="Search visitor, vendor, QR..."
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-8 pr-3 py-1.5 text-xs text-slate-900 dark:text-white"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {(
+                  [
+                    { id: 'all', label: `All (${gatePasses.length})` },
+                    { id: 'approved', label: `Ready to Check In (${gateCounts.approved})` },
+                    { id: 'checked_in', label: `Inside / Checked In (${gateCounts.checkedIn})` },
+                    { id: 'pending', label: `Pending Approval (${gateCounts.pending})` },
+                    { id: 'closed', label: `Checked Out / Closed (${gateCounts.closed})` },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setGateFilter(f.id)}
+                    className={`rounded-lg px-2.5 py-1.5 text-[11px] font-medium transition-colors ${
+                      gateFilter === f.id
+                        ? 'bg-slate-900 dark:bg-blue-600 text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+
               <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                {gatePasses.map((gp) => {
+                {filteredGatePasses.map((gp) => {
                   const branchName = branchMap.get(gp.branchId) || gp.branchId;
                   const waUrl = gp.concernPersonPhone
                     ? buildConcernPersonWaUrl({
@@ -1099,6 +1283,27 @@ export const PatrolAndGateModule: React.FC<PatrolAndGateModuleProps> = ({
                                 )}
                               </div>
                             )}
+                            {(gp.approvedByName || gp.checkInTime || gp.checkOutTime) && gp.status !== 'declined' && (
+                              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                                {gp.approvedByName && (
+                                  <span>Approved by {gp.approvedByName}</span>
+                                )}
+                                {gp.checkInTime && (
+                                  <span className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 font-medium">
+                                    <Clock className="w-3 h-3" />
+                                    In: {formatPassTime(gp.checkInTime)}
+                                    {gp.checkInByName ? ` (${gp.checkInByName})` : ''}
+                                  </span>
+                                )}
+                                {gp.checkOutTime && (
+                                  <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
+                                    <Clock className="w-3 h-3" />
+                                    Out: {formatPassTime(gp.checkOutTime)}
+                                    {gp.checkOutByName ? ` (${gp.checkOutByName})` : ''}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                             {gp.status === 'declined' && (
                               <div className="mt-1 text-xs font-semibold text-red-600 dark:text-red-400">
                                 ENTRY CANCELLED —{' '}
@@ -1115,6 +1320,8 @@ export const PatrolAndGateModule: React.FC<PatrolAndGateModuleProps> = ({
                                 ? 'text-red-600 dark:text-red-400'
                                 : gp.status === 'pending'
                                 ? 'text-amber-600 dark:text-amber-400'
+                                : gp.status === 'checked_in'
+                                ? 'text-blue-600 dark:text-blue-400'
                                 : 'text-emerald-700 dark:text-emerald-400'
                             }`}
                           >
@@ -1135,35 +1342,76 @@ export const PatrolAndGateModule: React.FC<PatrolAndGateModuleProps> = ({
                             </a>
                           )}
 
-                          {gp.status === 'pending' && (
-                            <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
-                              Verify in Command Dashboard
-                            </span>
-                          )}
+                          {gp.status === 'pending' &&
+                            (canVerifyGatePass ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={updatingPassId === gp.id}
+                                  onClick={() => handleGateAction(gp.id, 'approved')}
+                                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
+                                >
+                                  <CheckCircle2 className="w-3.5 h-3.5" />
+                                  Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={updatingPassId === gp.id}
+                                  onClick={() =>
+                                    handleGateAction(
+                                      gp.id,
+                                      'declined',
+                                      'Declined at Gate Desk'
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 rounded-lg border border-red-300 dark:border-red-800 px-2.5 py-1.5 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 disabled:opacity-50"
+                                >
+                                  Decline
+                                </button>
+                              </>
+                            ) : (
+                              <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+                                Verify in Command Dashboard
+                              </span>
+                            ))}
 
-                          {gp.status === 'approved' && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onUpdateGatePassStatus(gp.id, 'checked_in')
-                              }
-                              className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700"
-                            >
-                              Check In
-                            </button>
-                          )}
+                          {gp.status === 'approved' &&
+                            (canCheckInOutGate ? (
+                              <button
+                                type="button"
+                                disabled={updatingPassId === gp.id}
+                                onClick={() => handleGateAction(gp.id, 'checked_in')}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                              >
+                                <LogIn className="w-3.5 h-3.5" />
+                                {updatingPassId === gp.id
+                                  ? 'Checking In...'
+                                  : 'Check In'}
+                              </button>
+                            ) : (
+                              <span className="text-[11px] font-medium text-blue-600 dark:text-blue-400">
+                                Ready for Guard Check-In
+                              </span>
+                            ))}
 
-                          {gp.status === 'checked_in' && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onUpdateGatePassStatus(gp.id, 'checked_out')
-                              }
-                              className="rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-                            >
-                              Check Out
-                            </button>
-                          )}
+                          {gp.status === 'checked_in' &&
+                            (canCheckInOutGate ? (
+                              <button
+                                type="button"
+                                disabled={updatingPassId === gp.id}
+                                onClick={() => handleGateAction(gp.id, 'checked_out')}
+                                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                              >
+                                <LogOut className="w-3.5 h-3.5" />
+                                {updatingPassId === gp.id
+                                  ? 'Checking Out...'
+                                  : 'Check Out'}
+                              </button>
+                            ) : (
+                              <span className="text-[11px] font-medium text-slate-500">
+                                Inside Premises
+                              </span>
+                            ))}
 
                           {gp.status === 'declined' &&
                             gp.guardAlertUnread !== false && (
@@ -1180,9 +1428,11 @@ export const PatrolAndGateModule: React.FC<PatrolAndGateModuleProps> = ({
                     </div>
                   );
                 })}
-                {gatePasses.length === 0 && (
+                {filteredGatePasses.length === 0 && (
                   <p className="py-10 text-center text-xs text-slate-500">
-                    No gate entry passes issued yet.
+                    {gatePasses.length === 0
+                      ? 'No gate entry passes issued yet.'
+                      : 'No gate passes match this filter.'}
                   </p>
                 )}
               </div>

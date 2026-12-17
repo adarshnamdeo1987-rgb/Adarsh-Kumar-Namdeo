@@ -209,6 +209,10 @@
         "approvedByName": { "type": "string", "maxLength": 120 },
         "declineReason": { "type": "string", "maxLength": 240 },
         "guardAlertUnread": { "type": "boolean" },
+        "checkInTime": { "type": "string", "maxLength": 40 },
+        "checkOutTime": { "type": "string", "maxLength": 40 },
+        "checkInByName": { "type": "string", "maxLength": 120 },
+        "checkOutByName": { "type": "string", "maxLength": 120 },
         "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }

@@ -31,6 +31,8 @@ import {
   MessageCircle,
   MessageSquare,
   Power,
+  LogIn,
+  LogOut,
 } from 'lucide-react';
 import {
   ActiveTab,
@@ -166,6 +168,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   const [copiedAdminLink, setCopiedAdminLink] = useState(false);
   const [qrScanError, setQrScanError] = useState('');
   const [showApkGuideModal, setShowApkGuideModal] = useState(false);
+  const [updatingPassId, setUpdatingPassId] = useState<string | null>(null);
 
   const resolvedLogo = logoUrl || COMPANY_DEFAULT.defaultLogo;
   const portalUrl = useMemo(
@@ -199,6 +202,17 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
 
   const pendingGateList = useMemo(
     () => gatePasses.filter((g) => g.status === 'pending'),
+    [gatePasses]
+  );
+  const activeGateCheckInOutList = useMemo(
+    () =>
+      gatePasses.filter(
+        (g) => g.status === 'approved' || g.status === 'checked_in'
+      ),
+    [gatePasses]
+  );
+  const recentCheckedOutGateList = useMemo(
+    () => gatePasses.filter((g) => g.status === 'checked_out').slice(0, 4),
     [gatePasses]
   );
   const pendingOnboardingList = useMemo(
@@ -257,6 +271,33 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
     currentUser.role === 'branch_manager' ||
     currentUser.role === 'supervisor' ||
     currentUser.permissions.includes('approve_gate_pass');
+  const canCheckInOutGate =
+    !isClient || currentUser.permissions.includes('approve_gate_pass');
+
+  const handleGateAction = async (
+    passId: string,
+    nextStatus: GatePass['status'],
+    reason?: string
+  ) => {
+    setUpdatingPassId(passId);
+    try {
+      await onUpdateGatePassStatus(passId, nextStatus, reason);
+    } finally {
+      setUpdatingPassId((prev) => (prev === passId ? null : prev));
+    }
+  };
+
+  const formatPassTime = (iso?: string) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return iso;
+    return d.toLocaleString([], {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  };
   const canVerifyLeaves =
     currentUser.role === 'admin' ||
     currentUser.role === 'hr' ||
@@ -728,19 +769,20 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
               />
               <button
                 type="button"
+                disabled={updatingPassId === focusedPass.id}
                 onClick={async () => {
-                  await onUpdateGatePassStatus(focusedPass.id, 'approved');
-                  onClearFocusedGatePass?.();
+                  await handleGateAction(focusedPass.id, 'approved');
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
               >
                 <CheckCircle2 className="w-4 h-4" />
                 Approve Entry
               </button>
               <button
                 type="button"
+                disabled={updatingPassId === focusedPass.id}
                 onClick={async () => {
-                  await onUpdateGatePassStatus(
+                  await handleGateAction(
                     focusedPass.id,
                     'declined',
                     (gateDeclineReasons[focusedPass.id] || '').trim() ||
@@ -748,21 +790,57 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                   );
                   onClearFocusedGatePass?.();
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
               >
                 <XCircle className="w-4 h-4" />
                 Decline & Cancel Entry
               </button>
             </div>
           ) : (
-            <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-              Current Status:{' '}
-              <span className="uppercase">
-                {focusedPass.status === 'declined'
-                  ? 'ENTRY CANCELLED (DECLINED)'
-                  : focusedPass.status.replace('_', ' ')}
-              </span>
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                Current Status:{' '}
+                <span className="uppercase">
+                  {focusedPass.status === 'declined'
+                    ? 'ENTRY CANCELLED (DECLINED)'
+                    : focusedPass.status.replace('_', ' ')}
+                </span>
+                {focusedPass.checkInTime && (
+                  <span className="ml-2 font-normal text-slate-500">
+                    · Checked In: {formatPassTime(focusedPass.checkInTime)}
+                  </span>
+                )}
+                {focusedPass.checkOutTime && (
+                  <span className="ml-2 font-normal text-slate-500">
+                    · Checked Out: {formatPassTime(focusedPass.checkOutTime)}
+                  </span>
+                )}
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                {focusedPass.status === 'approved' && canCheckInOutGate && (
+                  <button
+                    type="button"
+                    disabled={updatingPassId === focusedPass.id}
+                    onClick={() => handleGateAction(focusedPass.id, 'checked_in')}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                  >
+                    <LogIn className="w-4 h-4" />
+                    {updatingPassId === focusedPass.id ? 'Checking In...' : 'Check In'}
+                  </button>
+                )}
+                {focusedPass.status === 'checked_in' && canCheckInOutGate && (
+                  <button
+                    type="button"
+                    disabled={updatingPassId === focusedPass.id}
+                    onClick={() => handleGateAction(focusedPass.id, 'checked_out')}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                  >
+                    <LogOut className="w-4 h-4" />
+                    {updatingPassId === focusedPass.id ? 'Checking Out...' : 'Check Out'}
+                  </button>
+                )}
+              </div>
+            </div>
           )}
         </section>
       )}
@@ -1159,23 +1237,25 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                           />
                           <button
                             type="button"
-                            onClick={() => onUpdateGatePassStatus(gp.id, 'approved')}
-                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                            disabled={updatingPassId === gp.id}
+                            onClick={() => handleGateAction(gp.id, 'approved')}
+                            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700 disabled:opacity-50"
                           >
                             <CheckCircle2 className="w-3.5 h-3.5" />
                             Approve
                           </button>
                           <button
                             type="button"
+                            disabled={updatingPassId === gp.id}
                             onClick={async () => {
-                              await onUpdateGatePassStatus(
+                              await handleGateAction(
                                 gp.id,
                                 'declined',
                                 (gateDeclineReasons[gp.id] || '').trim() ||
                                   'Declined in Dashboard'
                               );
                             }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-red-300 dark:border-red-800 px-3 py-1.5 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950"
+                            className="inline-flex items-center gap-1 rounded-lg border border-red-300 dark:border-red-800 px-3 py-1.5 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950 disabled:opacity-50"
                           >
                             <XCircle className="w-3.5 h-3.5" />
                             Decline & Cancel
@@ -1185,6 +1265,123 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                     </div>
                   </div>
                 ))}
+              </div>
+            )}
+
+            {/* Approved & Active Gate Check-In / Check-Out Queue */}
+            {(activeGateCheckInOutList.length > 0 || recentCheckedOutGateList.length > 0) && (
+              <div className="pt-2 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+                    <QrCode className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+                    Approved Gate Entries · Check-In & Check-Out ({activeGateCheckInOutList.length} Active)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('patrol_gate')}
+                    className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline"
+                  >
+                    Open Full Gate Register
+                  </button>
+                </div>
+
+                {activeGateCheckInOutList.length > 0 && (
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-blue-200 dark:border-blue-900/60 bg-blue-50/30 dark:bg-blue-950/15 px-4">
+                    {activeGateCheckInOutList.map((gp) => (
+                      <div
+                        key={gp.id}
+                        className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="space-y-0.5">
+                          <div className="text-slate-500 dark:text-slate-400">
+                            <span className="uppercase font-semibold text-slate-700 dark:text-slate-200">
+                              {gp.passType}
+                            </span>{' '}
+                            · {branchMap.get(gp.branchId) || gp.branchId} ·{' '}
+                            <span className="font-mono">{gp.qrCode}</span>
+                            {gp.vehicleNo ? ` · Vehicle: ${gp.vehicleNo}` : ''}
+                          </div>
+                          <div className="text-sm font-semibold text-slate-900 dark:text-white">
+                            {gp.visitorName}
+                            {gp.company ? ` (${gp.company})` : ''}
+                          </div>
+                          <div className="text-slate-600 dark:text-slate-300 flex flex-wrap items-center gap-x-3 gap-y-1">
+                            <span>Purpose: {gp.purpose}</span>
+                            {gp.approvedByName && (
+                              <span className="text-emerald-700 dark:text-emerald-400">
+                                Approved by {gp.approvedByName}
+                              </span>
+                            )}
+                            {gp.checkInTime && (
+                              <span className="inline-flex items-center gap-1 text-blue-700 dark:text-blue-400 font-medium">
+                                <Clock className="w-3 h-3" />
+                                Checked In: {formatPassTime(gp.checkInTime)}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span
+                            className={`rounded-md px-2 py-1 text-[11px] font-semibold capitalize ${
+                              gp.status === 'checked_in'
+                                ? 'bg-blue-100 text-blue-800 dark:bg-blue-950 dark:text-blue-300'
+                                : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                            }`}
+                          >
+                            {gp.status.replace('_', ' ')}
+                          </span>
+                          {gp.status === 'approved' && canCheckInOutGate && (
+                            <button
+                              type="button"
+                              disabled={updatingPassId === gp.id}
+                              onClick={() => handleGateAction(gp.id, 'checked_in')}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
+                            >
+                              <LogIn className="w-3.5 h-3.5" />
+                              {updatingPassId === gp.id ? 'Checking In...' : 'Check In'}
+                            </button>
+                          )}
+                          {gp.status === 'checked_in' && canCheckInOutGate && (
+                            <button
+                              type="button"
+                              disabled={updatingPassId === gp.id}
+                              onClick={() => handleGateAction(gp.id, 'checked_out')}
+                              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                            >
+                              <LogOut className="w-3.5 h-3.5" />
+                              {updatingPassId === gp.id ? 'Checking Out...' : 'Check Out'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {recentCheckedOutGateList.length > 0 && (
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800 px-4">
+                    {recentCheckedOutGateList.map((gp) => (
+                      <div
+                        key={gp.id}
+                        className="py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-300"
+                      >
+                        <div>
+                          <span className="uppercase font-semibold">{gp.passType}</span>{' '}
+                          · <strong className="text-slate-900 dark:text-white">{gp.visitorName}</strong>
+                          {gp.company ? ` (${gp.company})` : ''} · {gp.qrCode}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                          {gp.checkInTime && <span>In: {formatPassTime(gp.checkInTime)}</span>}
+                          {gp.checkOutTime && <span>Out: {formatPassTime(gp.checkOutTime)}</span>}
+                          <span className="rounded bg-emerald-100 dark:bg-emerald-950 px-2 py-0.5 font-semibold text-emerald-800 dark:text-emerald-300">
+                            Checked Out
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </div>
