@@ -31,7 +31,58 @@ jobs:
           java-version: '17'
 
       - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          mkdir -p "$SDK_DIR"
+
+          # Locate existing sdkmanager on GitHub runner or install command-line tools
+          SDKMANAGER=""
+          for candidate in \
+            "$SDK_DIR/cmdline-tools/latest/bin/sdkmanager" \
+            "$SDK_DIR"/cmdline-tools/*/bin/sdkmanager \
+            "$SDK_DIR/tools/bin/sdkmanager"; do
+            if [ -x "$candidate" ]; then
+              SDKMANAGER="$candidate"
+              break
+            fi
+          done
+
+          if [ -z "$SDKMANAGER" ]; then
+            echo "Installing Android command-line tools into $SDK_DIR/cmdline-tools/latest..."
+            mkdir -p "$SDK_DIR/cmdline-tools"
+            curl -fSL --retry 3 -o /tmp/cmdline-tools.zip \
+              https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+            rm -rf /tmp/cmdline-extract "$SDK_DIR/cmdline-tools/latest"
+            mkdir -p /tmp/cmdline-extract
+            unzip -q /tmp/cmdline-tools.zip -d /tmp/cmdline-extract
+            mv /tmp/cmdline-extract/cmdline-tools "$SDK_DIR/cmdline-tools/latest"
+            rm -rf /tmp/cmdline-tools.zip /tmp/cmdline-extract
+            SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          fi
+
+          echo "Using sdkmanager: $SDKMANAGER"
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "$(dirname "$SDKMANAGER")" >> "$GITHUB_PATH"
+          echo "$SDK_DIR/platform-tools" >> "$GITHUB_PATH"
+
+          # Accept SDK licenses (ignore SIGPIPE from yes when sdkmanager exits)
+          set +o pipefail
+          yes | "$SDKMANAGER" --sdk_root="$SDK_DIR" --licenses >/dev/null || true
+          set -o pipefail
+
+          # Install only missing required packages
+          "$SDKMANAGER" --sdk_root="$SDK_DIR" \
+            "platform-tools" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "build-tools;34.0.0"
+
+          # Point Gradle directly at the runner SDK
+          printf 'sdk.dir=%s\n' "$SDK_DIR" > android-guard-app/local.properties
+          echo "Configured Android SDK at $SDK_DIR"
 
       - name: Setup Gradle 8.9
         uses: gradle/actions/setup-gradle@v4
@@ -43,7 +94,7 @@ jobs:
         env:
           MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
         run: |
-          if [ -f gradlew ]; then
+          if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
             chmod +x gradlew
             ./gradlew assembleDebug --no-daemon --stacktrace
           else
@@ -63,15 +114,20 @@ jobs:
           retention-days: 90
 
       - name: Publish GitHub Release with APK
-        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.create_release == true }}
+        if: ${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.create_release == true || github.event.inputs.create_release == 'true') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="guard-apk-v${{ github.run_number }}"
           SHA256="$(awk '{print $1}' SecurityGuardManagement-debug.apk.sha256)"
+          cat > release-notes.md <<EOF
+          Native Kotlin + Jetpack Compose + Material 3 Android APK containing all 29 Security Guard Management modules.
+
+          **SHA-256:** \`$SHA256\`
+          EOF
           gh release create "$TAG" SecurityGuardManagement-debug.apk SecurityGuardManagement-debug.apk.sha256 \
             --title "SECURISE Guard Management Native APK ($TAG)" \
-            --notes "Native Kotlin + Jetpack Compose + Material 3 Android APK containing all 29 Security Guard Management modules.\n\n**SHA-256:** \`$SHA256\`" \
+            --notes-file release-notes.md \
             --latest
           echo "Direct APK Download URL: https://github.com/${{ github.repository }}/releases/latest/download/SecurityGuardManagement-debug.apk"
 
