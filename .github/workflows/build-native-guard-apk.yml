@@ -94,15 +94,30 @@ jobs:
         env:
           MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
         run: |
+          set -o pipefail
+          CMD="gradle"
           if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
             chmod +x gradlew
-            ./gradlew assembleDebug --no-daemon --stacktrace
-          else
-            gradle assembleDebug --no-daemon --stacktrace
+            CMD="./gradlew"
+          fi
+          if ! $CMD assembleDebug --no-daemon --console=plain 2>&1 | tee ../gradle-build.log; then
+            echo ""
+            echo "================ ERROR SUMMARY ================"
+            grep -E -A 4 'FAILURE:|^\* What went wrong:|^e: |ERROR:|Execution failed for task|Could not resolve|Unresolved reference|Duplicate class' ../gradle-build.log | tail -n 80 || tail -n 80 ../gradle-build.log
+            echo "==============================================="
+            exit 1
           fi
           cp app/build/outputs/apk/debug/app-debug.apk ../SecurityGuardManagement-debug.apk
           sha256sum ../SecurityGuardManagement-debug.apk > ../SecurityGuardManagement-debug.apk.sha256
           ls -lh ../SecurityGuardManagement-debug.apk
+
+      - name: Upload Build Log (on failure)
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-build-log
+          path: gradle-build.log
+          retention-days: 14
 
       - name: Upload Native APK Artifact
         uses: actions/upload-artifact@v4
