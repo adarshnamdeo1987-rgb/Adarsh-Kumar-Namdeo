@@ -86,14 +86,14 @@ jobs:
 
       - name: Install dependencies & build web bundle
         run: |
-          npm install --no-audit --no-fund
+          npm install --legacy-peer-deps --no-audit --no-fund
           npm run build
 
       - name: Generate Android Capacitor project
         env:
           INPUT_PORTAL_URL: ${{ github.event.inputs.portal_url }}
         run: |
-          npm install --no-save @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
+          npm install --legacy-peer-deps --no-save --no-audit --no-fund @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
           node -e "
             const fs = require('fs');
             const cfg = JSON.parse(fs.readFileSync('capacitor.config.json', 'utf8'));
@@ -142,9 +142,10 @@ jobs:
 
       - name: Compile Android APK
         run: |
+          printf 'sdk.dir=%s\n' "${ANDROID_HOME:-/usr/local/lib/android/sdk}" > android/local.properties
           cd android
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon --console=plain
           cd ..
           cp android/app/build/outputs/apk/debug/app-debug.apk SECURISE-SERVICES.apk
           ls -lh SECURISE-SERVICES.apk
@@ -157,7 +158,7 @@ jobs:
           retention-days: 90
 
       - name: Publish GitHub Release with direct .apk link
-        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.create_release == true }}
+        if: ${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.create_release == true || github.event.inputs.create_release == 'true') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
