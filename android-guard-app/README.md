@@ -30,3 +30,14 @@ Complete **Kotlin + Jetpack Compose + Material 3** Android Studio project inside
 
 ## Automated APK Build (GitHub Actions)
 Push this repository to GitHub and run the **Build Native Kotlin Guard APK** workflow (`.github/workflows/build-native-guard-apk.yml`). It installs JDK 17, Android SDK, and Gradle 8.9, compiles `SecurityGuardManagement-debug.apk`, and uploads it as a downloadable artifact (and GitHub Release).
+
+## Command-Line Android SDK Setup (Linux)
+Run the included idempotent setup script from the repository root to install OpenJDK 17, Android SDK command-line tools, API 35 (`platforms;android-35`, `build-tools;35.0.0`, `platform-tools`), and Gradle 8.9:
+```bash
+bash scripts/setup-android-sdk.sh
+```
+Then build with:
+```bash
+cd android-guard-app && ./gradlew assembleDebug
+```
+

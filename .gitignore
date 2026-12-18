@@ -6,3 +6,5 @@ coverage/
 *.log
 .env*
 !.env.example
+local.properties
+android-guard-app/local.properties
