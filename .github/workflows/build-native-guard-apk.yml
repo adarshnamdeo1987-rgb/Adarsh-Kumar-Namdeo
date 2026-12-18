@@ -129,20 +129,33 @@ jobs:
           retention-days: 90
 
       - name: Publish GitHub Release with APK
-        if: ${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.create_release == true || github.event.inputs.create_release == 'true') }}
+        if: ${{ github.event_name == 'push' || github.event.inputs.create_release == true || github.event.inputs.create_release == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="guard-apk-v${{ github.run_number }}"
           SHA256="$(awk '{print $1}' SecurityGuardManagement-debug.apk.sha256)"
+          DIRECT_URL="https://github.com/${{ github.repository }}/releases/latest/download/SecurityGuardManagement-debug.apk"
+          TAG_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/SecurityGuardManagement-debug.apk"
           cat > release-notes.md <<EOF
           Native Kotlin + Jetpack Compose + Material 3 Android APK containing all 29 Security Guard Management modules.
 
           **SHA-256:** \`$SHA256\`
           EOF
-          gh release create "$TAG" SecurityGuardManagement-debug.apk SecurityGuardManagement-debug.apk.sha256 \
-            --title "SECURISE Guard Management Native APK ($TAG)" \
-            --notes-file release-notes.md \
-            --latest
-          echo "Direct APK Download URL: https://github.com/${{ github.repository }}/releases/latest/download/SecurityGuardManagement-debug.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" SecurityGuardManagement-debug.apk SecurityGuardManagement-debug.apk.sha256 --clobber
+          else
+            gh release create "$TAG" SecurityGuardManagement-debug.apk SecurityGuardManagement-debug.apk.sha256 \
+              --target "${{ github.sha }}" \
+              --title "SECURISE Guard Management Native APK ($TAG)" \
+              --notes-file release-notes.md \
+              --latest
+          fi
+          echo "Direct APK Download URL: $DIRECT_URL"
+          {
+            echo "### Native Guard Management APK Published"
+            echo "- **Latest direct download:** $DIRECT_URL"
+            echo "- **This release ($TAG):** $TAG_URL"
+            echo "- **SHA-256:** \`$SHA256\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 

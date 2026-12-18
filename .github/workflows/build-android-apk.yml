@@ -158,13 +158,26 @@ jobs:
           retention-days: 90
 
       - name: Publish GitHub Release with direct .apk link
-        if: ${{ github.event_name == 'workflow_dispatch' && (github.event.inputs.create_release == true || github.event.inputs.create_release == 'true') }}
+        if: ${{ github.event_name == 'push' || github.event.inputs.create_release == true || github.event.inputs.create_release == 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="apk-v${{ github.run_number }}"
-          gh release create "$TAG" SECURISE-SERVICES.apk \
-            --title "SECURISE SERVICES Android App ($TAG)" \
-            --notes "Unified Android APK for both **Admin Panel** and **Employee Field Operations** logins. Install on Android, then sign in with Google SSO, Admin ID & Password, or Employee Joining ID." \
-            --latest
-          echo "Direct APK Download URL: https://github.com/${{ github.repository }}/releases/latest/download/SECURISE-SERVICES.apk"
+          DIRECT_URL="https://github.com/${{ github.repository }}/releases/latest/download/SECURISE-SERVICES.apk"
+          TAG_URL="https://github.com/${{ github.repository }}/releases/download/${TAG}/SECURISE-SERVICES.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" SECURISE-SERVICES.apk --clobber
+          else
+            gh release create "$TAG" SECURISE-SERVICES.apk \
+              --target "${{ github.sha }}" \
+              --title "SECURISE SERVICES Android App ($TAG)" \
+              --notes "Unified Android APK for both **Admin Panel** and **Employee Field Operations** logins. Install on Android, then sign in with Google SSO, Admin ID & Password, or Employee Joining ID." \
+              --latest
+          fi
+          echo "Direct APK Download URL: $DIRECT_URL"
+          {
+            echo "### SECURISE SERVICES Android APK Published"
+            echo "- **Latest direct download:** $DIRECT_URL"
+            echo "- **This release ($TAG):** $TAG_URL"
+            echo "- Paste the latest direct download URL into **Admin Panel → Hosted Android APK File URL**."
+          } >> "$GITHUB_STEP_SUMMARY"
