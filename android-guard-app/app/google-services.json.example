@@ -1,0 +1,22 @@
+{
+  "_comment": "Replace with the real google-services.json downloaded from Firebase Console (Project Settings -> Add Android app: com.securise.guardmanagement). Do NOT commit secrets.",
+  "project_info": {
+    "project_id": "gen-lang-client-0810041273",
+    "storage_bucket": "gen-lang-client-0810041273.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "REPLACE_WITH_ANDROID_APP_ID",
+        "android_client_info": {
+          "package_name": "com.securise.guardmanagement"
+        }
+      },
+      "api_key": [
+        {
+          "current_key": "REPLACE_WITH_FIREBASE_ANDROID_API_KEY"
+        }
+      ]
+    }
+  ]
+}
