@@ -176,11 +176,12 @@ fun GpsPatrolScreen(
 
     Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text("GPS Patrol & Geofence Map", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+        val markerState = remember(center) { MarkerState(position = center) }
         GoogleMap(
             modifier = Modifier.fillMaxWidth().height(210.dp),
             cameraPositionState = cameraState
         ) {
-            Marker(state = MarkerState(position = center), title = branch.name)
+            Marker(state = markerState, title = branch.name)
             Circle(
                 center = center,
                 radius = branch.radiusMeters,

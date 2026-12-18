@@ -95,9 +95,9 @@ dependencies {
 
     // Firebase (Auth, Firestore, Storage)
     implementation(platform("com.google.firebase:firebase-bom:33.6.0"))
-    implementation("com.google.firebase:firebase-auth-ktx")
-    implementation("com.google.firebase:firebase-firestore-ktx")
-    implementation("com.google.firebase:firebase-storage-ktx")
+    implementation("com.google.firebase:firebase-auth")
+    implementation("com.google.firebase:firebase-firestore")
+    implementation("com.google.firebase:firebase-storage")
 
     // Room Offline Database
     implementation("androidx.room:room-runtime:2.6.1")
@@ -109,7 +109,8 @@ dependencies {
     implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation("com.google.maps.android:maps-compose:6.1.2")
 
-    // CameraX & Biometric Prompt
+    // CameraX, Guava ListenableFuture (Kotlin 2.0 K2 classpath) & Biometric Prompt
+    implementation("com.google.guava:guava:33.3.1-android")
     implementation("androidx.camera:camera-core:1.4.0")
     implementation("androidx.camera:camera-camera2:1.4.0")
     implementation("androidx.camera:camera-lifecycle:1.4.0")

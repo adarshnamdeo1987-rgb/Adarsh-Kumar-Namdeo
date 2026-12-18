@@ -103,7 +103,9 @@ jobs:
           if ! $CMD assembleDebug --no-daemon --console=plain 2>&1 | tee ../gradle-build.log; then
             echo ""
             echo "================ ERROR SUMMARY ================"
-            grep -E -A 4 'FAILURE:|^\* What went wrong:|^e: |ERROR:|Execution failed for task|Could not resolve|Unresolved reference|Duplicate class' ../gradle-build.log | tail -n 80 || tail -n 80 ../gradle-build.log
+            if ! grep -E '^e: |Unresolved reference|Type mismatch|Cannot access|Argument type mismatch|None of the following' ../gradle-build.log | tail -n 50; then
+              grep -E -A 6 '^\* What went wrong:|Execution failed for task' ../gradle-build.log | tail -n 40 || tail -n 40 ../gradle-build.log
+            fi
             echo "==============================================="
             exit 1
           fi
