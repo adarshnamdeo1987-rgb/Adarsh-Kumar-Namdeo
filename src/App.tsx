@@ -380,6 +380,8 @@ function MainApplication() {
   >('patrol');
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mobileProfileOpen, setMobileProfileOpen] = useState(false);
+  const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
+  const [signOutBusy, setSignOutBusy] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
   const [seeding, setSeeding] = useState(false);
@@ -1571,13 +1573,20 @@ function MainApplication() {
     if (queue.length === 0 || !navigator.onLine) return;
     try {
       for (const item of queue) {
-        await setDoc(doc(db, item.collectionName, item.docId), {
-          ...item.payload,
-          createdAt: serverTimestamp(),
-          ...(item.collectionName === 'attendance'
-            ? { updatedAt: serverTimestamp() }
-            : {}),
-        });
+        if (item.operation === 'update') {
+          await updateDoc(doc(db, item.collectionName, item.docId), {
+            ...item.payload,
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await setDoc(doc(db, item.collectionName, item.docId), {
+            ...item.payload,
+            createdAt: serverTimestamp(),
+            ...(item.collectionName === 'attendance'
+              ? { updatedAt: serverTimestamp() }
+              : {}),
+          });
+        }
       }
       clearOfflineQueue();
       setQueuedCount(0);
@@ -1913,6 +1922,20 @@ function MainApplication() {
   const unreadCount = useMemo(
     () => notifications.filter((n) => !n.read).length,
     [notifications]
+  );
+
+  // Active open attendance record for currently signed-in user
+  const myActiveOpenRecord = useMemo(
+    () =>
+      currentUser
+        ? attendance.find(
+            (r) =>
+              r.uid === currentUser.uid &&
+              !r.checkOutTime &&
+              r.status !== 'absent'
+          ) || null
+        : null,
+    [attendance, currentUser]
   );
 
   if (!authReady) {
@@ -2755,47 +2778,130 @@ function MainApplication() {
     }
   };
 
-  const handleMobilePunchOut = async (rec: AttendanceRecord) => {
-    const gpsPos = await getCurrentGpsPosition();
+  const performAttendancePunchOut = async (
+    rec: AttendanceRecord,
+    gpsOverride?: {
+      lat: number;
+      lng: number;
+      withinGeofence: boolean;
+      distanceMeters: number;
+    }
+  ) => {
+    const gpsPos = gpsOverride
+      ? { lat: gpsOverride.lat, lng: gpsOverride.lng }
+      : await getCurrentGpsPosition();
     const branch =
       branches.find((b) => b.id === rec.branchId) || branches[0];
-    const dist = branch
+    const dist = gpsOverride
+      ? gpsOverride.distanceMeters
+      : branch
       ? haversineMeters(branch.lat, branch.lng, gpsPos.lat, gpsPos.lng)
       : 0;
-    const within = branch ? dist <= branch.radiusMeters : true;
+    const within = gpsOverride
+      ? gpsOverride.withinGeofence
+      : branch
+      ? dist <= branch.radiusMeters
+      : true;
     const now = new Date();
     const nowTime = now.toTimeString().slice(0, 5);
     const nowIso = now.toISOString();
+    const todayShift = shifts.find(
+      (s) => s.assignedUid === rec.uid && s.dateStr === rec.dateStr
+    );
+    const fallbackAssigned =
+      todayShift?.dutyHours ??
+      (todayShift
+        ? calculateShiftHoursFromTimes(todayShift.startTime, todayShift.endTime)
+        : currentUser.assignedDutyHours || 8);
     const stats = calculateWorkedDutyStats({
       checkInTime: rec.checkInTime,
       checkOutTime: nowTime,
       checkInIso: rec.checkInIso,
       checkOutIso: nowIso,
-      assignedDutyHours: rec.assignedDutyHours || currentUser.assignedDutyHours || 8,
+      assignedDutyHours: rec.assignedDutyHours || fallbackAssigned,
     });
+
+    const punchOutPayload = {
+      checkOutTime: nowTime,
+      checkOutIso: nowIso,
+      checkOutLat: gpsPos.lat,
+      checkOutLng: gpsPos.lng,
+      checkOutWithinGeofence: within,
+      checkOutDistanceMeters: dist,
+      assignedDutyHours: stats.assignedDutyHours,
+      workedMinutes: stats.workedMinutes,
+      workedHours: stats.workedHours,
+      status: stats.status,
+      lastLiveLat: gpsPos.lat,
+      lastLiveLng: gpsPos.lng,
+      lastLiveLocationAt: nowIso,
+    };
+
+    if (!navigator.onLine) {
+      const next = pushOfflineQueue({
+        id: createRecordId('out'),
+        collectionName: 'attendance',
+        docId: rec.id,
+        operation: 'update',
+        payload: punchOutPayload,
+        label: `Punch Out (${nowTime})`,
+        queuedAt: nowIso,
+      });
+      setQueuedCount(next.length);
+      setAttendance((prev) =>
+        prev.map((row) =>
+          row.id === rec.id ? { ...row, ...punchOutPayload } : row
+        )
+      );
+      showToast(
+        `Offline mode: Punched Out at ${nowTime} (${stats.workedHours}h) queued for sync.`
+      );
+      return;
+    }
+
     try {
       await updateDoc(doc(db, 'attendance', rec.id), {
-        checkOutTime: nowTime,
-        checkOutIso: nowIso,
-        checkOutLat: gpsPos.lat,
-        checkOutLng: gpsPos.lng,
-        checkOutWithinGeofence: within,
-        checkOutDistanceMeters: dist,
-        assignedDutyHours: stats.assignedDutyHours,
-        workedMinutes: stats.workedMinutes,
-        workedHours: stats.workedHours,
-        status: stats.status,
-        lastLiveLat: gpsPos.lat,
-        lastLiveLng: gpsPos.lng,
-        lastLiveLocationAt: nowIso,
+        ...punchOutPayload,
         updatedAt: serverTimestamp(),
       });
+      setAttendance((prev) =>
+        prev.map((row) =>
+          row.id === rec.id ? { ...row, ...punchOutPayload } : row
+        )
+      );
       showToast(
         `Punched Out at ${nowTime} · ${stats.workedHours}h / ${stats.assignedDutyHours}h -> Marked ${stats.status.replace('_', ' ').toUpperCase()}.`
       );
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `attendance/${rec.id}`);
     }
+  };
+
+  const handlePunchOutAndSignOut = async (
+    rec: AttendanceRecord,
+    gpsOverride?: {
+      lat: number;
+      lng: number;
+      withinGeofence: boolean;
+      distanceMeters: number;
+    }
+  ) => {
+    setSignOutBusy(true);
+    try {
+      await performAttendancePunchOut(rec, gpsOverride);
+      setSignOutConfirmOpen(false);
+      await signOut(auth);
+    } finally {
+      setSignOutBusy(false);
+    }
+  };
+
+  const handleRequestSignOut = async () => {
+    if (myActiveOpenRecord && currentUser.role !== 'client') {
+      setSignOutConfirmOpen(true);
+      return;
+    }
+    await signOut(auth);
   };
 
   const handleMobileSubTabNavigate = (tab: ActiveTab, subTab: string) => {
@@ -3059,7 +3165,7 @@ function MainApplication() {
 
             <button
               type="button"
-              onClick={() => signOut(auth)}
+              onClick={handleRequestSignOut}
               aria-label="Sign Out"
               className="hidden lg:inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-800 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
             >
@@ -3109,6 +3215,8 @@ function MainApplication() {
                 <MobileHomeDashboard
                   currentUser={currentUser}
                   branches={branches}
+                  staff={staff}
+                  usersList={usersList}
                   attendance={attendance}
                   shifts={shifts}
                   patrols={patrols}
@@ -3124,7 +3232,8 @@ function MainApplication() {
                   geofenceStatus={geofenceStatus}
                   onRefreshStatus={handleMobileRefreshStatus}
                   onSyncStatus={handleMobileSyncStatus}
-                  onPunchOutActive={handleMobilePunchOut}
+                  onPunchOutActive={(rec) => performAttendancePunchOut(rec)}
+                  onPunchOutAndSignOut={(rec) => handlePunchOutAndSignOut(rec)}
                   onOpenAttendanceAction={(action) => {
                     setAttendanceQuickAction(action);
                     setActiveTab('attendance');
@@ -3152,6 +3261,8 @@ function MainApplication() {
                 <DashboardModule
                   currentUser={currentUser}
                   branches={branches}
+                  staff={staff}
+                  usersList={usersList}
                   attendance={attendance}
                   patrols={patrols}
                   gatePasses={gatePasses}
@@ -3223,6 +3334,7 @@ function MainApplication() {
               currentUser={currentUser}
               branches={branches}
               staff={staff}
+              usersList={usersList}
               shifts={shifts}
               attendance={attendance}
               strictGeofencePunch={Boolean(settings.strictGeofencePunch)}
@@ -3244,6 +3356,11 @@ function MainApplication() {
               companyName={settings.companyName}
               companyEmail={settings.contactEmail}
               companyPhone={settings.contactPhone}
+              companyLogoUrl={
+                settings.webLogoUrl ||
+                settings.mobileLogoUrl ||
+                COMPANY_DEFAULT.defaultLogo
+              }
               onRecordAttendance={async (data) => {
                 const id = createRecordId('att');
                 if (!navigator.onLine) {
@@ -3278,56 +3395,10 @@ function MainApplication() {
                   handleFirestoreError(err, OperationType.CREATE, `attendance/${id}`);
                 }
               }}
-              onCheckOut={async (rec, gps) => {
-                const now = new Date();
-                const nowTime = now.toTimeString().slice(0, 5);
-                const nowIso = now.toISOString();
-                const todayShift = shifts.find(
-                  (s) => s.assignedUid === rec.uid && s.dateStr === rec.dateStr
-                );
-                const fallbackAssigned =
-                  todayShift?.dutyHours ??
-                  (todayShift
-                    ? calculateShiftHoursFromTimes(
-                        todayShift.startTime,
-                        todayShift.endTime
-                      )
-                    : currentUser.assignedDutyHours || 8);
-                const stats = calculateWorkedDutyStats({
-                  checkInTime: rec.checkInTime,
-                  checkOutTime: nowTime,
-                  checkInIso: rec.checkInIso,
-                  checkOutIso: nowIso,
-                  assignedDutyHours: rec.assignedDutyHours || fallbackAssigned,
-                });
-                try {
-                  await updateDoc(doc(db, 'attendance', rec.id), {
-                    checkOutTime: nowTime,
-                    checkOutIso: nowIso,
-                    checkOutLat: gps.lat,
-                    checkOutLng: gps.lng,
-                    checkOutWithinGeofence: gps.withinGeofence,
-                    checkOutDistanceMeters: gps.distanceMeters,
-                    assignedDutyHours: stats.assignedDutyHours,
-                    workedMinutes: stats.workedMinutes,
-                    workedHours: stats.workedHours,
-                    status: stats.status,
-                    lastLiveLat: gps.lat,
-                    lastLiveLng: gps.lng,
-                    lastLiveLocationAt: nowIso,
-                    updatedAt: serverTimestamp(),
-                  });
-                  showToast(
-                    `Punched Out at ${nowTime} · ${stats.workedHours}h worked / ${stats.assignedDutyHours}h assigned -> Marked ${stats.status.replace('_', ' ').toUpperCase()}.`
-                  );
-                } catch (err) {
-                  handleFirestoreError(
-                    err,
-                    OperationType.UPDATE,
-                    `attendance/${rec.id}`
-                  );
-                }
-              }}
+              onCheckOut={(rec, gps) => performAttendancePunchOut(rec, gps)}
+              onPunchOutAndSignOut={(rec, gps) =>
+                handlePunchOutAndSignOut(rec, gps)
+              }
               onUpdateLiveLocation={async (recordId, lat, lng) => {
                 try {
                   await updateDoc(doc(db, 'attendance', recordId), {
@@ -4071,7 +4142,10 @@ function MainApplication() {
               </button>
               <button
                 type="button"
-                onClick={() => signOut(auth)}
+                onClick={() => {
+                  setMobileProfileOpen(false);
+                  void handleRequestSignOut();
+                }}
                 className="flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-red-600 px-3 py-2 text-xs font-semibold text-white hover:bg-red-700"
               >
                 <LogOut className="w-4 h-4" />
@@ -4121,6 +4195,73 @@ function MainApplication() {
                   </button>
                 );
               })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {signOutConfirmOpen && myActiveOpenRecord && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="text-base font-bold text-slate-900 dark:text-white">
+                  Punch Out for the Day &amp; Sign Out?
+                </h3>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
+                  You punched in at{' '}
+                  <strong className="text-slate-800 dark:text-slate-200 tabular-nums">
+                    {myActiveOpenRecord.checkInTime || '--:--'}
+                  </strong>{' '}
+                  on{' '}
+                  <strong className="text-slate-800 dark:text-slate-200 tabular-nums">
+                    {myActiveOpenRecord.dateStr}
+                  </strong>
+                  . Choose how you want to log out:
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={signOutBusy}
+                onClick={() => setSignOutConfirmOpen(false)}
+                aria-label="Close sign out confirmation"
+                className="text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5">
+              <button
+                type="button"
+                disabled={signOutBusy}
+                onClick={() => handlePunchOutAndSignOut(myActiveOpenRecord)}
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50"
+              >
+                <LogOut className="w-4 h-4" />
+                {signOutBusy
+                  ? 'Recording Punch Out & Signing Out...'
+                  : 'Punch Out for the Day & Sign Out'}
+              </button>
+              <button
+                type="button"
+                disabled={signOutBusy}
+                onClick={async () => {
+                  setSignOutConfirmOpen(false);
+                  await signOut(auth);
+                }}
+                className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50"
+              >
+                Sign Out Without Punching Out
+              </button>
+              <button
+                type="button"
+                disabled={signOutBusy}
+                onClick={() => setSignOutConfirmOpen(false)}
+                className="w-full min-h-[40px] rounded-xl py-2 text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200"
+              >
+                Stay Logged In
+              </button>
             </div>
           </div>
         </div>

@@ -12,6 +12,8 @@ import {
   Play,
   ShieldCheck,
   RefreshCw,
+  CalendarDays,
+  Table2,
 } from 'lucide-react';
 import {
   AttendanceRecord,
@@ -21,13 +23,22 @@ import {
   UserAccount,
 } from '../types/hrms';
 import { CameraCaptureModal } from '../components/CameraCaptureModal';
+import { AttendanceCalendarView } from '../components/AttendanceCalendarView';
+import {
+  SelfieVerificationMeta,
+  getStoredWebAuthnCredentialId,
+  isWebAuthnSupported,
+  registerWebAuthnCredential,
+  verifyWebAuthnCredential,
+} from '../utils/biometricVerification';
 import {
   calculateShiftHoursFromTimes,
   calculateWorkedDutyStats,
-  exportAttendancePdf,
+  exportBranchAttendanceRegisterPdf,
   exportCsv,
   formatDurationHMS,
   formatMinutesAsHm,
+  getBranchAssignedEmployees,
   getCurrentGpsPosition,
   haversineMeters,
 } from '../utils/helpers';
@@ -36,6 +47,7 @@ interface AttendanceModuleProps {
   currentUser: UserAccount;
   branches: Branch[];
   staff: StaffDirectoryEntry[];
+  usersList?: UserAccount[];
   shifts: ShiftSchedule[];
   attendance: AttendanceRecord[];
   strictGeofencePunch?: boolean;
@@ -45,6 +57,15 @@ interface AttendanceModuleProps {
     data: Omit<AttendanceRecord, 'id' | 'createdAt' | 'updatedAt'>
   ) => Promise<void>;
   onCheckOut: (
+    record: AttendanceRecord,
+    gps: {
+      lat: number;
+      lng: number;
+      withinGeofence: boolean;
+      distanceMeters: number;
+    }
+  ) => Promise<void>;
+  onPunchOutAndSignOut?: (
     record: AttendanceRecord,
     gps: {
       lat: number;
@@ -68,6 +89,7 @@ interface AttendanceModuleProps {
   companyName: string;
   companyEmail: string;
   companyPhone: string;
+  companyLogoUrl?: string;
   quickAction?: 'selfie' | 'qr' | 'remote' | null;
   onClearQuickAction?: () => void;
 }
@@ -92,6 +114,7 @@ export const AttendanceModule: React.FC<AttendanceModuleProps> = ({
   currentUser,
   branches,
   staff,
+  usersList = [],
   shifts,
   attendance,
   strictGeofencePunch = false,
@@ -99,11 +122,13 @@ export const AttendanceModule: React.FC<AttendanceModuleProps> = ({
   onAssignDutyHours,
   onRecordAttendance,
   onCheckOut,
+  onPunchOutAndSignOut,
   onUpdateLiveLocation,
   onManualOverride,
   companyName,
   companyEmail,
   companyPhone,
+  companyLogoUrl,
   quickAction,
   onClearQuickAction,
 }) => {
@@ -135,10 +160,17 @@ export const AttendanceModule: React.FC<AttendanceModuleProps> = ({
   const [endDate, setEndDate] = useState(() =>
     new Date().toISOString().slice(0, 10)
   );
+  const [viewMode, setViewMode] = useState<'register' | 'calendar'>('register');
   const [cameraMode, setCameraMode] = useState<'selfie' | 'qr' | null>(null);
   const [gpsStatus, setGpsStatus] = useState<string>('');
   const [punchError, setPunchError] = useState<string>('');
   const [punching, setPunching] = useState(false);
+  const [bioBusy, setBioBusy] = useState(false);
+  const [bioEnrolled, setBioEnrolled] = useState<boolean>(() =>
+    Boolean(getStoredWebAuthnCredentialId(currentUser.uid))
+  );
+  const [lastVerificationBadge, setLastVerificationBadge] = useState<string>('');
+  const webAuthnAvailable = isWebAuthnSupported();
 
   // Live Location Watch State
   const [livePos, setLivePos] = useState<{
@@ -344,12 +376,52 @@ export const AttendanceModule: React.FC<AttendanceModuleProps> = ({
 
   const handlePunchIn = async (
     method: 'selfie' | 'qr' | 'biometric' | 'geofence',
-    extra?: { imageUrl?: string; qrValue?: string }
+    extra?: {
+      imageUrl?: string;
+      qrValue?: string;
+      verification?: SelfieVerificationMeta;
+    }
   ) => {
     if (!selectedBranch) return;
     setPunchError('');
     setPunching(true);
     try {
+      let bioBadge = extra?.verification?.summary || '';
+
+      if (method === 'biometric') {
+        if (!webAuthnAvailable) {
+          setPunchError(
+            'WebAuthn biometric verification is not supported in this browser. Use Live Selfie Punch In instead.'
+          );
+          return;
+        }
+        setBioBusy(true);
+        try {
+          const enrolled = getStoredWebAuthnCredentialId(currentUser.uid);
+          const bioRes = enrolled
+            ? await verifyWebAuthnCredential({ uid: currentUser.uid })
+            : await registerWebAuthnCredential({
+                uid: currentUser.uid,
+                name: currentUser.name,
+                email: currentUser.email,
+                companyName,
+              });
+          if (bioRes.mode === 'registered') {
+            setBioEnrolled(true);
+          }
+          if (!bioRes.ok) {
+            setPunchError(bioRes.message);
+            return;
+          }
+          bioBadge =
+            bioRes.mode === 'registered'
+              ? 'WebAuthn Passkey Enrolled & Verified'
+              : 'WebAuthn Biometric Verified';
+        } finally {
+          setBioBusy(false);
+        }
+      }
+
       const gps = await getCurrentGpsPosition();
       const distanceMeters = haversineMeters(
         selectedBranch.lat,
@@ -376,8 +448,9 @@ export const AttendanceModule: React.FC<AttendanceModuleProps> = ({
         return;
       }
 
+      setLastVerificationBadge(bioBadge);
       setGpsStatus(
-        `Punch-In Recorded: ${withinGeofence ? 'Inside' : 'Outside'} ${selectedBranch.name} geofence (${distanceMeters}m from anchor) · Target ${resolvedDutyHours}h duty`
+        `Punch-In Recorded: ${withinGeofence ? 'Inside' : 'Outside'} ${selectedBranch.name} geofence (${distanceMeters}m from anchor) · Target ${resolvedDutyHours}h duty${bioBadge ? ` · ${bioBadge}` : ''}`
       );
 
       await onRecordAttendance({
@@ -408,21 +481,22 @@ export const AttendanceModule: React.FC<AttendanceModuleProps> = ({
     }
   };
 
-  const handlePunchOut = async (rec: AttendanceRecord) => {
+  const handlePunchOut = async (
+    rec: AttendanceRecord,
+    alsoSignOut = false
+  ) => {
     const branch =
-      branches.find((b) => b.id === rec.branchId) || selectedBranch;
-    if (!branch) return;
+      branches.find((b) => b.id === rec.branchId) || selectedBranch || null;
     setPunchError('');
     setPunching(true);
     try {
       const gps = await getCurrentGpsPosition();
-      const distanceMeters = haversineMeters(
-        branch.lat,
-        branch.lng,
-        gps.lat,
-        gps.lng
-      );
-      const withinGeofence = distanceMeters <= branch.radiusMeters;
+      const distanceMeters = branch
+        ? haversineMeters(branch.lat, branch.lng, gps.lat, gps.lng)
+        : 0;
+      const withinGeofence = branch
+        ? distanceMeters <= branch.radiusMeters
+        : true;
 
       setLivePos({
         lat: gps.lat,
@@ -431,21 +505,30 @@ export const AttendanceModule: React.FC<AttendanceModuleProps> = ({
         updatedAt: new Date().toISOString(),
       });
 
-      if (strictGeofencePunch && !withinGeofence) {
-        const msg = `Geofence Locked: You are ${distanceMeters}m from ${branch.name} (allowed radius ${branch.radiusMeters}m). Return inside site radius to Punch Out.`;
-        setPunchError(msg);
-        setGpsStatus(msg);
-        return;
-      }
-
-      await onCheckOut(rec, {
+      const payload = {
         lat: gps.lat,
         lng: gps.lng,
         withinGeofence,
         distanceMeters,
-      });
+      };
+
+      if (alsoSignOut && onPunchOutAndSignOut) {
+        await onPunchOutAndSignOut(rec, payload);
+      } else {
+        await onCheckOut(rec, payload);
+      }
+
+      const branchLabel = branch ? branch.name : 'Assigned Site';
       setGpsStatus(
-        `Punch-Out Recorded (${withinGeofence ? 'Inside' : 'Outside'} ${branch.name} · ${distanceMeters}m). Hours & status evaluated automatically.`
+        `Punch-Out Recorded for the Day (${
+          withinGeofence ? 'Inside' : 'Outside'
+        } ${branchLabel} · ${distanceMeters}m). Hours & status evaluated automatically.`
+      );
+    } catch (err) {
+      setPunchError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to record Punch Out. Please try again.'
       );
     } finally {
       setPunching(false);
@@ -702,12 +785,24 @@ export const AttendanceModule: React.FC<AttendanceModuleProps> = ({
                   <button
                     type="button"
                     disabled={punching}
-                    onClick={() => handlePunchOut(activeOpenRecord)}
+                    onClick={() => handlePunchOut(activeOpenRecord, false)}
                     className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-red-600 px-5 py-2.5 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50 transition-colors whitespace-nowrap"
                   >
                     <LogOut className="w-4 h-4" />
-                    {punching ? 'Verifying GPS...' : 'Punch Out & Count Hours'}
+                    {punching ? 'Punching Out...' : 'Punch Out for the Day'}
                   </button>
+
+                  {onPunchOutAndSignOut && (
+                    <button
+                      type="button"
+                      disabled={punching}
+                      onClick={() => handlePunchOut(activeOpenRecord, true)}
+                      className="min-h-[44px] inline-flex items-center gap-2 rounded-xl bg-slate-900 dark:bg-slate-800 border border-slate-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 transition-colors whitespace-nowrap"
+                    >
+                      <LogOut className="w-4 h-4 text-red-400" />
+                      {punching ? 'Signing Out...' : 'Punch Out & Log Out'}
+                    </button>
+                  )}
 
                   {livePos && (
                     <button
@@ -776,14 +871,68 @@ export const AttendanceModule: React.FC<AttendanceModuleProps> = ({
                   </button>
                   <button
                     type="button"
-                    disabled={punching || !selectedBranch}
+                    disabled={punching || bioBusy || !selectedBranch}
                     onClick={() => handlePunchIn('biometric')}
                     className="min-h-[44px] inline-flex items-center gap-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2.5 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-700 disabled:opacity-50 transition-colors whitespace-nowrap"
                   >
                     <Fingerprint className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                    Biometric Punch In
+                    {bioBusy
+                      ? 'Verifying Biometric...'
+                      : bioEnrolled
+                      ? 'Biometric Punch In (WebAuthn)'
+                      : 'Setup & Biometric Punch In'}
                   </button>
                 </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-200/70 dark:border-blue-900/70 bg-blue-50/50 dark:bg-blue-950/30 px-3 py-2 text-[11px]">
+                  <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300">
+                    <ShieldCheck className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                    <span>
+                      Live Selfie uses <strong>Face API / Liveness</strong>
+                      {webAuthnAvailable
+                        ? bioEnrolled
+                          ? ' · WebAuthn Passkey Ready'
+                          : ' · WebAuthn Available'
+                        : ''}
+                    </span>
+                  </span>
+                  {webAuthnAvailable && !bioEnrolled && (
+                    <button
+                      type="button"
+                      disabled={bioBusy}
+                      onClick={async () => {
+                        setPunchError('');
+                        setBioBusy(true);
+                        try {
+                          const res = await registerWebAuthnCredential({
+                            uid: currentUser.uid,
+                            name: currentUser.name,
+                            email: currentUser.email,
+                            companyName,
+                          });
+                          if (res.ok) {
+                            setBioEnrolled(true);
+                            setGpsStatus(res.message);
+                          } else {
+                            setPunchError(res.message);
+                          }
+                        } finally {
+                          setBioBusy(false);
+                        }
+                      }}
+                      className="font-semibold text-blue-700 dark:text-blue-300 hover:underline whitespace-nowrap"
+                    >
+                      Register Device Passkey
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {lastVerificationBadge && !punchError && (
+              <div className="inline-flex items-center gap-1.5 self-start rounded-lg border border-emerald-200 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/40 px-2.5 py-1 text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                {lastVerificationBadge}
               </div>
             )}
 
@@ -1139,77 +1288,152 @@ export const AttendanceModule: React.FC<AttendanceModuleProps> = ({
           </div>
 
           {canDownloadAll && (
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() =>
-                  exportCsv(
-                    `securise-attendance-${startDate}-to-${endDate}.csv`,
-                    [
-                      'Date',
-                      'Emp ID',
-                      'Name',
-                      'Branch',
-                      'Punch In',
-                      'Punch Out',
-                      'Assigned Hrs',
-                      'Worked Hrs',
-                      'Method',
-                      'In GPS',
-                      'Out GPS',
-                      'Geofence',
-                      'Status',
-                    ],
-                    filteredRecords.map((r) => [
-                      r.dateStr,
-                      r.empCode,
-                      r.empName,
-                      branchMap.get(r.branchId) || r.branchId,
-                      r.checkInTime || '-',
-                      r.checkOutTime || '-',
-                      r.assignedDutyHours || 8,
-                      typeof r.workedHours === 'number' ? r.workedHours : '-',
-                      r.method,
-                      r.lat && r.lng ? `${r.lat},${r.lng}` : '-',
-                      r.checkOutLat && r.checkOutLng
-                        ? `${r.checkOutLat},${r.checkOutLng}`
-                        : '-',
-                      r.withinGeofence ? 'Verified' : 'Outside',
-                      r.status,
-                    ])
-                  )
-                }
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Export CSV
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  exportAttendancePdf(
-                    filteredRecords,
-                    branches,
-                    `${startDate} to ${endDate}`,
+            <div className="flex flex-col items-start xl:items-end gap-1.5 shrink-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex rounded-lg bg-slate-100 dark:bg-slate-800 p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('register')}
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                      viewMode === 'register'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    <Table2 className="w-3.5 h-3.5" />
+                    Register
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setViewMode('calendar')}
+                    className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                      viewMode === 'calendar'
+                        ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-xs'
+                        : 'text-slate-600 dark:text-slate-400'
+                    }`}
+                  >
+                    <CalendarDays className="w-3.5 h-3.5" />
+                    Calendar
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    exportCsv(
+                      `securise-attendance-${startDate}-to-${endDate}.csv`,
+                      [
+                        'Date',
+                        'Emp ID',
+                        'Name',
+                        'Branch',
+                        'Punch In',
+                        'Punch Out',
+                        'Assigned Hrs',
+                        'Worked Hrs',
+                        'Method',
+                        'In GPS',
+                        'Out GPS',
+                        'Geofence',
+                        'Status',
+                      ],
+                      filteredRecords.map((r) => [
+                        r.dateStr,
+                        r.empCode,
+                        r.empName,
+                        branchMap.get(r.branchId) || r.branchId,
+                        r.checkInTime || '-',
+                        r.checkOutTime || '-',
+                        r.assignedDutyHours || 8,
+                        typeof r.workedHours === 'number' ? r.workedHours : '-',
+                        r.method,
+                        r.lat && r.lng ? `${r.lat},${r.lng}` : '-',
+                        r.checkOutLat && r.checkOutLng
+                          ? `${r.checkOutLat},${r.checkOutLng}`
+                          : '-',
+                        r.withinGeofence ? 'Verified' : 'Outside',
+                        r.status,
+                      ])
+                    )
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Export CSV
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    filterBranchId === 'all' ||
+                    !startDate ||
+                    !endDate ||
+                    startDate > endDate
+                  }
+                  onClick={() => {
+                    const branchObj = branches.find((b) => b.id === filterBranchId);
+                    if (!branchObj || !startDate || !endDate || startDate > endDate) {
+                      return;
+                    }
+                    const employees = getBranchAssignedEmployees({
+                      branchId: branchObj.id,
+                      staff,
+                      usersList,
+                      attendance,
+                      fromDate: startDate,
+                      toDate: endDate,
+                    });
+                    exportBranchAttendanceRegisterPdf({
+                      branch: branchObj,
+                      fromDate: startDate,
+                      toDate: endDate,
+                      employees,
+                      records: attendance,
+                      companyName,
+                      email: companyEmail,
+                      phone: companyPhone,
+                      logoUrl: companyLogoUrl,
+                    });
+                  }}
+                  title={
                     filterBranchId === 'all'
-                      ? 'All Branches'
-                      : branchMap.get(filterBranchId) || filterBranchId,
-                    companyName,
-                    companyEmail,
-                    companyPhone,
-                    punchFilterLabelMap[punchFilter]
-                  )
-                }
-                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 whitespace-nowrap"
-              >
-                <Download className="w-3.5 h-3.5" />
-                Attendance PDF
-              </button>
+                      ? 'Select a specific Branch and Date(s) to download the Attendance PDF'
+                      : 'Download Attendance Register PDF (P, A, L, H, PH)'
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Attendance PDF
+                </button>
+              </div>
+              {(filterBranchId === 'all' ||
+                !startDate ||
+                !endDate ||
+                startDate > endDate) && (
+                <p className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                  Select a specific Branch and Date range to download Attendance PDF (P, A, L, H, PH).
+                </p>
+              )}
             </div>
           )}
         </div>
 
-        {/* Attendance Register Table */}
+        {/* Calendar Toggle View vs Attendance Register Table */}
+        {viewMode === 'calendar' ? (
+          <div className="mt-4">
+            <AttendanceCalendarView
+              currentUser={currentUser}
+              branches={branches}
+              staff={staff}
+              usersList={usersList}
+              attendance={attendance}
+              companyName={companyName}
+              companyEmail={companyEmail}
+              companyPhone={companyPhone}
+              companyLogoUrl={companyLogoUrl}
+              initialBranchId={filterBranchId !== 'all' ? filterBranchId : undefined}
+              initialDate={endDate}
+            />
+          </div>
+        ) : (
         <div className="overflow-x-auto mt-4">
           <table className="w-full text-left text-xs">
             <thead>
@@ -1383,6 +1607,7 @@ export const AttendanceModule: React.FC<AttendanceModuleProps> = ({
             </p>
           )}
         </div>
+        )}
       </div>
 
       {/* Camera Modal */}
@@ -1391,14 +1616,24 @@ export const AttendanceModule: React.FC<AttendanceModuleProps> = ({
           mode={cameraMode}
           title={
             cameraMode === 'selfie'
-              ? 'Live Selfie Facial Verification (Punch In)'
+              ? 'Live Selfie Face & WebAuthn Verification'
               : 'Branch QR Attendance Scan (Punch In)'
           }
           expectedQrHint={selectedBranch?.qrToken}
-          onClose={() => setCameraMode(null)}
+          currentUserUid={currentUser.uid}
+          currentUserName={currentUser.name}
+          currentUserEmail={currentUser.email}
+          companyName={companyName}
+          referencePhotoUrl={currentUser.avatarUrl}
+          enableBiometricVerification={cameraMode === 'selfie'}
+          onClose={() => {
+            setCameraMode(null);
+            setBioEnrolled(Boolean(getStoredWebAuthnCredentialId(currentUser.uid)));
+          }}
           onCapture={async (res) => {
             const mode = cameraMode;
             setCameraMode(null);
+            setBioEnrolled(Boolean(getStoredWebAuthnCredentialId(currentUser.uid)));
             await handlePunchIn(mode, res);
           }}
         />

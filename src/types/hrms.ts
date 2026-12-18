@@ -470,6 +470,7 @@ export interface OfflineQueuedWrite {
   payload: Record<string, unknown>;
   label: string;
   queuedAt: string;
+  operation?: 'set' | 'update';
 }
 
 export type ActiveTab =

@@ -9,6 +9,7 @@ import {
   MapPin,
   QrCode,
   ShieldCheck,
+  Smartphone,
   X,
 } from 'lucide-react';
 import {
@@ -18,16 +19,23 @@ import {
   GatePass,
   PatrolLog,
   SiteVisit,
+  StaffDirectoryEntry,
   UserAccount,
 } from '../types/hrms';
 import {
   exportAllSiteVisitsPdf,
-  exportAttendancePdf,
+  exportBranchAttendanceRegisterPdf,
   exportCrmLeadsPdf,
   exportCsv,
   exportGatePassReportPdf,
   exportPatrolLogsPdf,
+  getBranchAssignedEmployees,
+  getDatesInRange,
+  getPaidHolidayForDate,
+  resolveAttendanceCodeForDay,
+  resolveDirectApkLink,
 } from '../utils/helpers';
+import { AndroidApkInstallModal } from './PWABanner';
 
 export type AttendancePunchFilter =
   | 'all'
@@ -39,6 +47,8 @@ export type AttendancePunchFilter =
 interface ReportsExportModalProps {
   currentUser: UserAccount;
   branches: Branch[];
+  staff?: StaffDirectoryEntry[];
+  usersList?: UserAccount[];
   attendance: AttendanceRecord[];
   siteVisits: SiteVisit[];
   gatePasses: GatePass[];
@@ -48,6 +58,8 @@ interface ReportsExportModalProps {
   companyEmail: string;
   companyPhone: string;
   companyLogoUrl?: string;
+  appDownloadUrl?: string;
+  apkDownloadUrl?: string;
   onClose: () => void;
 }
 
@@ -92,6 +104,8 @@ function getGatePassDateStr(gp: GatePass): string {
 export const ReportsExportModal: React.FC<ReportsExportModalProps> = ({
   currentUser,
   branches,
+  staff = [],
+  usersList = [],
   attendance,
   siteVisits,
   gatePasses,
@@ -101,11 +115,19 @@ export const ReportsExportModal: React.FC<ReportsExportModalProps> = ({
   companyEmail,
   companyPhone,
   companyLogoUrl,
+  appDownloadUrl,
+  apkDownloadUrl,
   onClose,
 }) => {
   const isClient = currentUser.role === 'client';
   const canDownload =
     !isClient || currentUser.permissions.includes('view_and_download');
+
+  const [showApkModal, setShowApkModal] = useState(false);
+  const apkLinks = useMemo(
+    () => resolveDirectApkLink(apkDownloadUrl, appDownloadUrl),
+    [apkDownloadUrl, appDownloadUrl]
+  );
 
   const [branchId, setBranchId] = useState('all');
   const [fromDate, setFromDate] = useState(() => {
@@ -134,16 +156,46 @@ export const ReportsExportModal: React.FC<ReportsExportModalProps> = ({
     [branches]
   );
 
+  const selectedBranch = useMemo(
+    () =>
+      branchId !== 'all'
+        ? branches.find((b) => b.id === branchId) || null
+        : null,
+    [branches, branchId]
+  );
+
   const selectedBranchLabel =
     branchId === 'all' ? 'All Branches' : branchMap.get(branchId) || branchId;
 
-  const punchFilterLabelMap: Record<AttendancePunchFilter, string> = {
-    all: 'All Punch Records',
-    completed_inout: 'Punch In & Punch Out Completed',
-    active_in_only: 'Punch In Only (On Duty / No Punch Out)',
-    with_punch_in: 'All With Punch In',
-    absent_only: 'Absent Records',
-  };
+  const isDateRangeValid = Boolean(fromDate && toDate && fromDate <= toDate);
+  const canDownloadAttendancePdf = Boolean(selectedBranch && isDateRangeValid);
+
+  const selectedDates = useMemo(
+    () => (isDateRangeValid ? getDatesInRange(fromDate, toDate) : []),
+    [isDateRangeValid, fromDate, toDate]
+  );
+
+  const holidaysInRange = useMemo(
+    () =>
+      selectedDates
+        .map((d) => getPaidHolidayForDate(d))
+        .filter((h): h is NonNullable<typeof h> => h !== null),
+    [selectedDates]
+  );
+
+  const branchAssignedEmployees = useMemo(() => {
+    if (!selectedBranch || !isDateRangeValid) return [];
+    return getBranchAssignedEmployees({
+      branchId: selectedBranch.id,
+      staff,
+      usersList,
+      attendance,
+      fromDate,
+      toDate,
+    });
+  }, [selectedBranch, isDateRangeValid, staff, usersList, attendance, fromDate, toDate]);
+
+  const [packNotice, setPackNotice] = useState('');
 
   const filteredAttendance = useMemo(() => {
     return attendance.filter((r) => {
@@ -207,16 +259,84 @@ export const ReportsExportModal: React.FC<ReportsExportModalProps> = ({
   }, [patrols, branchId]);
 
   const handleDownloadAttendancePdf = async () => {
-    await exportAttendancePdf(
-      filteredAttendance,
-      branches,
-      `${fromDate} to ${toDate}`,
-      selectedBranchLabel,
+    if (!selectedBranch || !isDateRangeValid) {
+      setPackNotice(
+        'Select a specific Branch and valid Date range to download the Attendance Report PDF (P, A, L, H, PH).'
+      );
+      return;
+    }
+    setPackNotice('');
+    await exportBranchAttendanceRegisterPdf({
+      branch: selectedBranch,
+      fromDate,
+      toDate,
+      employees: branchAssignedEmployees,
+      records: attendance,
       companyName,
-      companyEmail,
-      companyPhone,
-      punchFilterLabelMap[punchFilter],
-      companyLogoUrl
+      email: companyEmail,
+      phone: companyPhone,
+      logoUrl: companyLogoUrl,
+    });
+  };
+
+  const handleDownloadAttendanceCsv = () => {
+    if (!selectedBranch || !isDateRangeValid) return;
+    const todayStr = new Date().toISOString().slice(0, 10);
+    const lookup = new Map<string, AttendanceRecord>();
+    for (const r of attendance) {
+      if (r.branchId !== selectedBranch.id) continue;
+      const key = `${r.uid}|${r.dateStr}`;
+      const prev = lookup.get(key);
+      if (!prev) {
+        lookup.set(key, r);
+        continue;
+      }
+      const prevScore = prev.status === 'absent' ? 0 : prev.checkOutTime ? 2 : 1;
+      const currScore = r.status === 'absent' ? 0 : r.checkOutTime ? 2 : 1;
+      if (currScore >= prevScore) lookup.set(key, r);
+    }
+    const rows: Array<Array<string | number>> = [];
+    for (const dateStr of selectedDates) {
+      for (const emp of branchAssignedEmployees) {
+        const rec = lookup.get(`${emp.uid}|${dateStr}`) || null;
+        const res = resolveAttendanceCodeForDay({
+          dateStr,
+          record: rec,
+          assignedDutyHours: emp.assignedDutyHours,
+          todayStr,
+        });
+        rows.push([
+          dateStr,
+          emp.empCode,
+          emp.name,
+          selectedBranch.name,
+          res.code,
+          res.label,
+          res.record?.checkInTime || '-',
+          res.record?.checkOutTime ||
+            (res.record?.checkInTime && res.record.status !== 'absent'
+              ? 'On Duty'
+              : '-'),
+          res.assignedDutyHours,
+          res.workedHours !== null ? res.workedHours : '-',
+        ]);
+      }
+    }
+    exportCsv(
+      `securise-attendance-${selectedBranch.code}-${fromDate}-to-${toDate}.csv`,
+      [
+        'Date',
+        'Emp ID',
+        'Name',
+        'Branch',
+        'Code (P/A/L/H/PH)',
+        'Status / Paid Holiday',
+        'Punch In',
+        'Punch Out',
+        'Assigned Hrs',
+        'Worked Hrs',
+      ],
+      rows
     );
   };
 
@@ -270,7 +390,13 @@ export const ReportsExportModal: React.FC<ReportsExportModalProps> = ({
 
   const handleDownloadAllPdfs = async () => {
     if (!isClient) {
-      await handleDownloadAttendancePdf();
+      if (canDownloadAttendancePdf) {
+        await handleDownloadAttendancePdf();
+      } else {
+        setPackNotice(
+          'Attendance PDF was skipped because a specific Branch & Date range is required. Other reports are downloading now.'
+        );
+      }
     }
     await handleDownloadVisitsPdf();
     await handleDownloadGatePdf();
@@ -323,15 +449,50 @@ export const ReportsExportModal: React.FC<ReportsExportModalProps> = ({
                     <Calendar className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400" />
                     Shared Report Filters (Branch &amp; Date Range)
                   </span>
-                  <button
-                    type="button"
-                    onClick={handleDownloadAllPdfs}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-90"
-                  >
-                    <Download className="w-3.5 h-3.5" />
-                    Download All Reports (PDF Pack)
-                  </button>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const t = new Date().toISOString().slice(0, 10);
+                        setFromDate(t);
+                        setToDate(t);
+                        setPackNotice('');
+                      }}
+                      className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      Today
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const base = fromDate ? new Date(`${fromDate}T00:00:00`) : new Date();
+                        const y = Number.isNaN(base.getTime()) ? new Date().getFullYear() : base.getFullYear();
+                        const m = Number.isNaN(base.getTime()) ? new Date().getMonth() : base.getMonth();
+                        const last = new Date(y, m + 1, 0).getDate();
+                        const mm = String(m + 1).padStart(2, '0');
+                        setFromDate(`${y}-${mm}-01`);
+                        setToDate(`${y}-${mm}-${String(last).padStart(2, '0')}`);
+                        setPackNotice('');
+                      }}
+                      className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      Full Month
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDownloadAllPdfs}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 dark:bg-blue-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:opacity-90"
+                    >
+                      <Download className="w-3.5 h-3.5" />
+                      Download All Reports (PDF Pack)
+                    </button>
+                  </div>
                 </div>
+                {packNotice && (
+                  <div className="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-[11px] font-medium text-amber-800 dark:text-amber-300">
+                    {packNotice}
+                  </div>
+                )}
 
                 <div className="grid sm:grid-cols-3 gap-3">
                   <div>
@@ -377,7 +538,7 @@ export const ReportsExportModal: React.FC<ReportsExportModalProps> = ({
               </div>
 
               <div className="grid md:grid-cols-2 gap-4">
-                {/* 1. ATTENDANCE REPORT (PUNCH IN & PUNCH OUT OPTIONS) */}
+                {/* 1. ATTENDANCE REPORT (BRANCH + DATE GATED, P/A/L/H/PH) */}
                 {!isClient && (
                   <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 flex flex-col justify-between space-y-3">
                     <div className="space-y-2.5">
@@ -385,81 +546,73 @@ export const ReportsExportModal: React.FC<ReportsExportModalProps> = ({
                         <div className="flex items-center gap-2">
                           <Clock className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
                           <h4 className="text-sm font-bold text-slate-900 dark:text-white">
-                            Attendance Report (Punch In / Out)
+                            Attendance Register PDF (P, A, L, H, PH)
                           </h4>
                         </div>
-                        <span className="rounded-md bg-blue-50 dark:bg-blue-950 px-2 py-0.5 text-[11px] font-semibold text-blue-700 dark:text-blue-300 tabular-nums">
-                          {filteredAttendance.length} rows
+                        <span className="rounded-md bg-blue-50 dark:bg-blue-950 px-2 py-0.5 text-[11px] font-semibold text-blue-700 dark:text-blue-300 tabular-nums shrink-0">
+                          {canDownloadAttendancePdf
+                            ? `${branchAssignedEmployees.length} assigned`
+                            : `${filteredAttendance.length} logs`}
                         </span>
                       </div>
                       <p className="text-xs text-slate-500 dark:text-slate-400">
-                        Includes Punch In &amp; Punch Out timestamps, geofence distances, worked vs assigned duty hours, and method.
+                        Downloads <strong>all employees assigned</strong> to the selected branch using codes: <strong>P</strong> Present, <strong>A</strong> Absent, <strong>L</strong> Late, <strong>H</strong> Half Day (duty hrs), <strong>PH</strong> Paid Holiday (26 Jan, 1 May, 15 Aug, 2 Oct).
                       </p>
-                      <div>
-                        <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
-                          Punch In / Punch Out Filter
-                        </label>
-                        <select
-                          value={punchFilter}
-                          onChange={(e) =>
-                            setPunchFilter(e.target.value as AttendancePunchFilter)
-                          }
-                          className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white"
-                        >
-                          <option value="all">All Attendance Records</option>
-                          <option value="completed_inout">
-                            Punch In &amp; Punch Out Completed
-                          </option>
-                          <option value="active_in_only">
-                            Punch In Only (Active / Missing Punch Out)
-                          </option>
-                          <option value="with_punch_in">All With Punch In</option>
-                          <option value="absent_only">Absent Only</option>
-                        </select>
-                      </div>
+
+                      {holidaysInRange.length > 0 && isDateRangeValid && (
+                        <div className="rounded-lg border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/35 px-2.5 py-1.5 text-[11px] font-medium text-indigo-800 dark:text-indigo-200">
+                          Paid Holidays (PH) in range:{' '}
+                          {holidaysInRange
+                            .map((h) => `${h.dateStr} (${h.name})`)
+                            .join(' · ')}
+                        </div>
+                      )}
+
+                      {!canDownloadAttendancePdf ? (
+                        <div className="rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-3 py-2 text-[11px] font-medium text-amber-800 dark:text-amber-300">
+                          Select a specific Branch and Date(s) above to download the Attendance Report PDF (P, A, L, H, PH).
+                        </div>
+                      ) : (
+                        <div>
+                          <label className="block text-[11px] font-medium text-slate-600 dark:text-slate-400 mb-1">
+                            View Filter (On-Screen Summary)
+                          </label>
+                          <select
+                            value={punchFilter}
+                            onChange={(e) =>
+                              setPunchFilter(e.target.value as AttendancePunchFilter)
+                            }
+                            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3 py-2 text-xs text-slate-900 dark:text-white"
+                          >
+                            <option value="all">Full Assigned Register (P, A, L, H, PH)</option>
+                            <option value="completed_inout">
+                              Punch In &amp; Punch Out Completed
+                            </option>
+                            <option value="active_in_only">
+                              Punch In Only (Active / Missing Punch Out)
+                            </option>
+                            <option value="with_punch_in">All With Punch In</option>
+                            <option value="absent_only">Absent Only</option>
+                          </select>
+                        </div>
+                      )}
                     </div>
 
                     <div className="flex items-center gap-2 pt-1">
                       <button
                         type="button"
+                        disabled={!canDownloadAttendancePdf}
                         onClick={handleDownloadAttendancePdf}
-                        className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                         <Download className="w-3.5 h-3.5" />
                         Download Attendance PDF
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
-                          exportCsv(
-                            `securise-attendance-${fromDate}-to-${toDate}.csv`,
-                            [
-                              'Date',
-                              'Emp ID',
-                              'Name',
-                              'Branch',
-                              'Punch In',
-                              'Punch Out',
-                              'Assigned Hrs',
-                              'Worked Hrs',
-                              'Method',
-                              'Status',
-                            ],
-                            filteredAttendance.map((r) => [
-                              r.dateStr,
-                              r.empCode,
-                              r.empName,
-                              branchMap.get(r.branchId) || r.branchId,
-                              r.checkInTime || '-',
-                              r.checkOutTime || 'On Duty',
-                              r.assignedDutyHours || 8,
-                              typeof r.workedHours === 'number' ? r.workedHours : '-',
-                              r.method,
-                              r.status,
-                            ])
-                          )
-                        }
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        disabled={!canDownloadAttendancePdf}
+                        onClick={handleDownloadAttendanceCsv}
+                        className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 disabled:cursor-not-allowed"
                       >
                         <FileSpreadsheet className="w-3.5 h-3.5" />
                         CSV
@@ -799,11 +952,61 @@ export const ReportsExportModal: React.FC<ReportsExportModalProps> = ({
                     </div>
                   </div>
                 )}
+
+                {/* 6. ANDROID APP & APK DOWNLOAD */}
+                <div className="md:col-span-2 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/50 dark:bg-emerald-950/25 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2">
+                      <Smartphone className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                      <h4 className="text-sm font-bold text-slate-900 dark:text-white">
+                        Android App &amp; APK Download (Admin &amp; Employee)
+                      </h4>
+                    </div>
+                    <p className="text-xs text-slate-600 dark:text-slate-400">
+                      {apkLinks.isDirectBinaryUrl
+                        ? 'Download the hosted SECURISE-SERVICES.apk file directly for Admin and Employee Android phones.'
+                        : 'Install the mobile app immediately on Android/iOS or view the GitHub Actions / PWABuilder steps to generate SECURISE-SERVICES.apk.'}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {apkLinks.isDirectBinaryUrl ? (
+                      <a
+                        href={apkLinks.directFileUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        download="SECURISE-SERVICES.apk"
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 whitespace-nowrap"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Download APK
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setShowApkModal(true)}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 whitespace-nowrap"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        Get / Build APK
+                      </button>
+                    )}
+                  </div>
+                </div>
               </div>
             </>
           )}
         </div>
       </div>
+
+      {showApkModal && (
+        <AndroidApkInstallModal
+          apkDownloadUrl={apkDownloadUrl}
+          appDownloadUrl={appDownloadUrl}
+          companyName={companyName}
+          logoUrl={companyLogoUrl}
+          onClose={() => setShowApkModal(false)}
+        />
+      )}
     </div>
   );
 };

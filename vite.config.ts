@@ -50,6 +50,22 @@ export default defineConfig(() => {
               purpose: 'maskable',
             },
           ],
+          shortcuts: [
+            {
+              name: 'Admin Panel Login',
+              short_name: 'Admin Login',
+              description: 'Open Admin command center, branch geofencing, and payroll',
+              url: '/?admin=1',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'Employee Attendance & Patrol',
+              short_name: 'Employee App',
+              description: 'Open employee punch-in, patrolling, and gate pass tools',
+              url: '/?install=1',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+          ],
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],

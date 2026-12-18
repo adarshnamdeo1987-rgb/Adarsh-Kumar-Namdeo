@@ -1,0 +1,127 @@
+name: Build Android APK (Admin & Employee)
+
+on:
+  workflow_dispatch:
+    inputs:
+      portal_url:
+        description: 'Live HTTPS Portal URL for SECURISE SERVICES (Cloudflare Pages or AI Studio Shared URL)'
+        required: false
+        default: 'https://ais-pre-7xztc7sqwymtag2vv42nfz-105939289336.asia-northeast1.run.app'
+      create_release:
+        description: 'Publish GitHub Release with direct SECURISE-SERVICES.apk download link'
+        type: boolean
+        default: true
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    name: Package SECURISE-SERVICES.apk
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '21'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install dependencies & build web bundle
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+
+      - name: Generate Android Capacitor project
+        env:
+          INPUT_PORTAL_URL: ${{ github.event.inputs.portal_url }}
+        run: |
+          npm install --no-save @capacitor/core@^7.0.0 @capacitor/cli@^7.0.0 @capacitor/android@^7.0.0
+          node -e "
+            const fs = require('fs');
+            const cfg = JSON.parse(fs.readFileSync('capacitor.config.json', 'utf8'));
+            const overrideUrl = (process.env.INPUT_PORTAL_URL || '').trim();
+            if (overrideUrl) {
+              cfg.server = cfg.server || {};
+              cfg.server.url = overrideUrl.replace(/\/+$/, '');
+            }
+            fs.writeFileSync('capacitor.config.json', JSON.stringify(cfg, null, 2));
+          "
+          npx cap add android
+          node -e "
+            const fs = require('fs');
+            const manifestPath = 'android/app/src/main/AndroidManifest.xml';
+            let xml = fs.readFileSync(manifestPath, 'utf8');
+            const perms = [
+              'android.permission.INTERNET',
+              'android.permission.ACCESS_FINE_LOCATION',
+              'android.permission.ACCESS_COARSE_LOCATION',
+              'android.permission.CAMERA'
+            ];
+            for (const p of perms) {
+              const tag = '<uses-permission android:name=\"' + p + '\" />';
+              if (!xml.includes(p)) {
+                xml = xml.replace('<application', '    ' + tag + '\n\n    <application');
+              }
+            }
+            fs.writeFileSync(manifestPath, xml);
+
+            const resDir = 'android/app/src/main/res';
+            if (fs.existsSync('public/pwa-512x512.png')) {
+              for (const entry of fs.readdirSync(resDir)) {
+                if (entry.startsWith('mipmap-')) {
+                  const dir = resDir + '/' + entry;
+                  for (const iconName of ['ic_launcher.png', 'ic_launcher_round.png', 'ic_launcher_foreground.png']) {
+                    const target = dir + '/' + iconName;
+                    if (fs.existsSync(target)) {
+                      fs.copyFileSync('public/pwa-512x512.png', target);
+                    }
+                  }
+                }
+              }
+            }
+          "
+          npx cap sync android
+
+      - name: Compile Android APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          cd ..
+          cp android/app/build/outputs/apk/debug/app-debug.apk SECURISE-SERVICES.apk
+          ls -lh SECURISE-SERVICES.apk
+
+      - name: Upload APK workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SECURISE-SERVICES-Android-APK
+          path: SECURISE-SERVICES.apk
+          retention-days: 90
+
+      - name: Publish GitHub Release with direct .apk link
+        if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.create_release == true }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="apk-v${{ github.run_number }}"
+          gh release create "$TAG" SECURISE-SERVICES.apk \
+            --title "SECURISE SERVICES Android App ($TAG)" \
+            --notes "Unified Android APK for both **Admin Panel** and **Employee Field Operations** logins. Install on Android, then sign in with Google SSO, Admin ID & Password, or Employee Joining ID." \
+            --latest
+          echo "Direct APK Download URL: https://github.com/${{ github.repository }}/releases/latest/download/SECURISE-SERVICES.apk"

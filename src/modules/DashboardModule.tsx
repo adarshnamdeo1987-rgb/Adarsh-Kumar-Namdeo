@@ -48,6 +48,7 @@ import {
   PatrolLog,
   SafetyProtocol,
   SiteVisit,
+  StaffDirectoryEntry,
   UserAccount,
 } from '../types/hrms';
 import {
@@ -82,6 +83,8 @@ interface DashboardModuleProps {
   leads: CrmLead[];
   protocols: SafetyProtocol[];
   messages: CommMessage[];
+  staff?: StaffDirectoryEntry[];
+  usersList?: UserAccount[];
   focusedGatePassId?: string | null;
   onClearFocusedGatePass?: () => void;
   onApproveOnboarding: (
@@ -138,6 +141,8 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   leads,
   protocols,
   messages,
+  staff = [],
+  usersList = [],
   focusedGatePassId,
   onClearFocusedGatePass,
   onApproveOnboarding,
@@ -425,7 +430,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                 className="inline-flex items-center gap-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 py-2.5 text-xs font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 min-h-[40px]"
               >
                 <Smartphone className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-                Employee App QR
+                App &amp; APK QR
               </button>
             </>
           )}
@@ -463,7 +468,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
         </div>
       </div>
 
-      {/* Employee Mobile App QR Download Modal */}
+      {/* Admin & Employee Mobile App QR Download Modal */}
       {showAppQrModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 backdrop-blur-sm p-4">
           <div className="w-full max-w-md rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 shadow-2xl space-y-4">
@@ -476,10 +481,10 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                 />
                 <div>
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                    QR-Based Mobile App Download
+                    QR-Based Mobile App &amp; APK Download
                   </h3>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Scan with any new employee phone to install {companyName}
+                    Scan with any Admin or Employee phone to install {companyName}
                   </p>
                 </div>
               </div>
@@ -1689,6 +1694,8 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
         <ReportsExportModal
           currentUser={currentUser}
           branches={branches}
+          staff={staff}
+          usersList={usersList}
           attendance={attendance}
           siteVisits={siteVisits}
           gatePasses={gatePasses}
@@ -1697,6 +1704,9 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
           companyName={companyName}
           companyEmail={companyEmail}
           companyPhone={companyPhone}
+          companyLogoUrl={resolvedLogo}
+          appDownloadUrl={appDownloadUrl}
+          apkDownloadUrl={apkDownloadUrl}
           onClose={() => setShowReportsModal(false)}
         />
       )}

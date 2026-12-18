@@ -1829,10 +1829,10 @@ export const AdminAndSettingsModule: React.FC<AdminAndSettingsModuleProps> = ({
                   <QrCode className="w-4 h-4 text-blue-600 dark:text-blue-400" />
                   <div>
                     <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
-                      QR App Download & Direct APK File Link
+                      Admin &amp; Employee App QR &amp; Direct APK File Link
                     </h3>
                     <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                      Share a direct Android APK download link or scannable QR code for all staff.
+                      One unified Android APK / Mobile App for both Admins and Employees.
                     </p>
                   </div>
                 </div>
@@ -1867,7 +1867,7 @@ export const AdminAndSettingsModule: React.FC<AdminAndSettingsModuleProps> = ({
                   {qrPreviewUrl ? (
                     <img
                       src={qrPreviewUrl}
-                      alt="Employee App & APK Download QR"
+                      alt="Admin & Employee App and APK Download QR"
                       className="w-36 h-36"
                     />
                   ) : (
@@ -1913,7 +1913,7 @@ export const AdminAndSettingsModule: React.FC<AdminAndSettingsModuleProps> = ({
                           setApkUrlInput(e.target.value);
                           setApkSaveStatus('');
                         }}
-                        placeholder="https://.../securise-services.apk"
+                        placeholder="https://.../SECURISE-SERVICES.apk"
                         className="flex-1 min-w-0 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs text-slate-900 dark:text-white"
                       />
                       <button
@@ -1957,7 +1957,9 @@ export const AdminAndSettingsModule: React.FC<AdminAndSettingsModuleProps> = ({
                     {apkLinks.isDirectBinaryUrl ? '(Direct .apk File)' : '(Android Installer Link)'}
                   </span>
                   <a
-                    href="https://www.pwabuilder.com/"
+                    href={`https://www.pwabuilder.com/reportcard?site=${encodeURIComponent(
+                      resolvedInstallUrl.replace('/?install=1', '')
+                    )}`}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-600 dark:text-blue-400 hover:underline"
@@ -1993,7 +1995,7 @@ export const AdminAndSettingsModule: React.FC<AdminAndSettingsModuleProps> = ({
                       className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
                     >
                       <Download className="w-3.5 h-3.5" />
-                      Download APK
+                      Get / Build APK
                     </button>
                   )}
                   <button
@@ -2016,7 +2018,7 @@ export const AdminAndSettingsModule: React.FC<AdminAndSettingsModuleProps> = ({
                   </button>
                   <a
                     href={`https://wa.me/?text=${encodeURIComponent(
-                      `Download ${settings.companyName} Android App / APK: ${apkLinks.effectiveUrl}`
+                      `Download ${settings.companyName} Android App / APK (Admin & Employee): ${apkLinks.effectiveUrl}`
                     )}`}
                     target="_blank"
                     rel="noopener noreferrer"
@@ -2028,7 +2030,7 @@ export const AdminAndSettingsModule: React.FC<AdminAndSettingsModuleProps> = ({
                 </div>
                 {!apkLinks.isDirectBinaryUrl && (
                   <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                    Need a standalone <code>.apk</code> file? Paste your portal URL into PWABuilder.com (free) to package the signed Android APK, upload it to GitHub Releases or Google Drive, and paste its link above. Until then, the direct link above opens the 1-tap Android installer automatically.
+                    Want a standalone <code>.apk</code> for both Admins and Employees? Package it free via <strong>PWABuilder.com</strong> or push to GitHub and run the included <code>Build Android APK</code> workflow, then paste the <code>.apk</code> release link above. Until then, the link above opens the 1-tap Android installer directly.
                   </p>
                 )}
               </div>

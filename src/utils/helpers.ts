@@ -10,6 +10,7 @@ import {
   PatrolLog,
   PayrollSlip,
   SiteVisit,
+  StaffDirectoryEntry,
   UserAccount,
 } from '../types/hrms';
 
@@ -624,6 +625,593 @@ function formatGateDuration(checkInIso?: string, checkOutIso?: string): string {
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   return `${h}h ${String(m).padStart(2, '0')}m`;
+}
+
+export interface PaidHoliday {
+  monthDay: string;
+  name: string;
+  dateStr: string;
+}
+
+export const RECURRING_PAID_HOLIDAYS: Array<{ monthDay: string; name: string }> = [
+  { monthDay: '01-26', name: 'Republic Day' },
+  { monthDay: '05-01', name: 'Labor Day' },
+  { monthDay: '08-15', name: 'Independence Day' },
+  { monthDay: '10-02', name: 'Gandhi Jayanti' },
+];
+
+export function getPaidHolidayForDate(dateStr?: string): PaidHoliday | null {
+  if (!dateStr || !/^\d{4}-\d{2}-\d{2}/.test(dateStr)) return null;
+  const cleanDate = dateStr.slice(0, 10);
+  const md = cleanDate.slice(5, 10);
+  const match = RECURRING_PAID_HOLIDAYS.find((h) => h.monthDay === md);
+  if (!match) return null;
+  return {
+    monthDay: match.monthDay,
+    name: match.name,
+    dateStr: cleanDate,
+  };
+}
+
+export function getPaidHolidaysForYear(year: number): PaidHoliday[] {
+  const safeYear = Number.isFinite(year) ? Math.floor(year) : new Date().getFullYear();
+  return RECURRING_PAID_HOLIDAYS.map((h) => ({
+    monthDay: h.monthDay,
+    name: h.name,
+    dateStr: `${safeYear}-${h.monthDay}`,
+  }));
+}
+
+export function getDatesInRange(fromDate: string, toDate: string): string[] {
+  if (!fromDate || !toDate) return [];
+  const start = new Date(`${fromDate.slice(0, 10)}T00:00:00Z`);
+  const end = new Date(`${toDate.slice(0, 10)}T00:00:00Z`);
+  if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || start > end) {
+    return [];
+  }
+  const dates: string[] = [];
+  const cursor = new Date(start.getTime());
+  let guard = 0;
+  while (cursor <= end && guard < 366) {
+    dates.push(cursor.toISOString().slice(0, 10));
+    cursor.setUTCDate(cursor.getUTCDate() + 1);
+    guard += 1;
+  }
+  return dates;
+}
+
+export type AttendanceStatusCode = 'P' | 'A' | 'L' | 'H' | 'PH' | '-';
+
+export interface ResolvedDayAttendance {
+  code: AttendanceStatusCode;
+  label: string;
+  record: AttendanceRecord | null;
+  holiday: PaidHoliday | null;
+  assignedDutyHours: number;
+  workedHours: number | null;
+  isFuture: boolean;
+}
+
+export function resolveAttendanceCodeForDay(params: {
+  dateStr: string;
+  record?: AttendanceRecord | null;
+  assignedDutyHours?: number;
+  todayStr?: string;
+}): ResolvedDayAttendance {
+  const cleanDate = params.dateStr.slice(0, 10);
+  const today = params.todayStr || new Date().toISOString().slice(0, 10);
+  const isFuture = cleanDate > today;
+  const holiday = getPaidHolidayForDate(cleanDate);
+  const rec = params.record || null;
+  const assigned = Math.min(
+    24,
+    Math.max(1, Number(rec?.assignedDutyHours || params.assignedDutyHours) || 8)
+  );
+  const workedHours =
+    rec && typeof rec.workedHours === 'number'
+      ? rec.workedHours
+      : rec && typeof rec.workedMinutes === 'number'
+      ? Number((rec.workedMinutes / 60).toFixed(2))
+      : null;
+
+  // Paid holidays always register as PH for every year's calendar
+  if (holiday) {
+    const workedNote =
+      rec && rec.checkInTime && rec.status !== 'absent'
+        ? ` · Worked ${workedHours !== null ? `${workedHours.toFixed(1)}h` : 'On Duty'}`
+        : '';
+    return {
+      code: 'PH',
+      label: `Paid Holiday — ${holiday.name}${workedNote}`,
+      record: rec,
+      holiday,
+      assignedDutyHours: assigned,
+      workedHours,
+      isFuture,
+    };
+  }
+
+  if (rec) {
+    if (rec.status === 'absent') {
+      return {
+        code: 'A',
+        label: 'Absent',
+        record: rec,
+        holiday: null,
+        assignedDutyHours: assigned,
+        workedHours: 0,
+        isFuture,
+      };
+    }
+    if (rec.status === 'late') {
+      return {
+        code: 'L',
+        label: 'Late Coming',
+        record: rec,
+        holiday: null,
+        assignedDutyHours: assigned,
+        workedHours,
+        isFuture,
+      };
+    }
+    if (rec.status === 'half_day') {
+      return {
+        code: 'H',
+        label: `Half Day (${assigned}h shift)`,
+        record: rec,
+        holiday: null,
+        assignedDutyHours: assigned,
+        workedHours,
+        isFuture,
+      };
+    }
+    if (rec.checkOutTime && typeof rec.workedMinutes === 'number') {
+      const targetMins = Math.round(assigned * 60);
+      const halfMins = Math.round(assigned * 30);
+      if (rec.workedMinutes >= targetMins) {
+        return {
+          code: 'P',
+          label: 'Present',
+          record: rec,
+          holiday: null,
+          assignedDutyHours: assigned,
+          workedHours,
+          isFuture,
+        };
+      }
+      if (rec.workedMinutes >= halfMins) {
+        return {
+          code: 'H',
+          label: `Half Day (${rec.workedHours ?? (rec.workedMinutes / 60).toFixed(1)}h / ${assigned}h)`,
+          record: rec,
+          holiday: null,
+          assignedDutyHours: assigned,
+          workedHours,
+          isFuture,
+        };
+      }
+      return {
+        code: 'A',
+        label: `Short Hours / Absent (${rec.workedHours ?? (rec.workedMinutes / 60).toFixed(1)}h / ${assigned}h)`,
+        record: rec,
+        holiday: null,
+        assignedDutyHours: assigned,
+        workedHours,
+        isFuture,
+      };
+    }
+    return {
+      code: 'P',
+      label: rec.status === 'in_duty' ? 'Present (On Duty)' : 'Present',
+      record: rec,
+      holiday: null,
+      assignedDutyHours: assigned,
+      workedHours,
+      isFuture,
+    };
+  }
+
+  if (isFuture) {
+    return {
+      code: '-',
+      label: 'Upcoming',
+      record: null,
+      holiday: null,
+      assignedDutyHours: assigned,
+      workedHours: null,
+      isFuture: true,
+    };
+  }
+
+  return {
+    code: 'A',
+    label: 'Absent',
+    record: null,
+    holiday: null,
+    assignedDutyHours: assigned,
+    workedHours: 0,
+    isFuture: false,
+  };
+}
+
+export interface BranchEmployeeSummary {
+  uid: string;
+  empCode: string;
+  name: string;
+  designation: string;
+  department: string;
+  assignedDutyHours: number;
+}
+
+export function getBranchAssignedEmployees(params: {
+  branchId: string;
+  staff?: StaffDirectoryEntry[];
+  usersList?: UserAccount[];
+  attendance?: AttendanceRecord[];
+  fromDate?: string;
+  toDate?: string;
+}): BranchEmployeeSummary[] {
+  const { branchId, staff = [], usersList = [], attendance = [], fromDate, toDate } = params;
+  if (!branchId || branchId === 'all') return [];
+
+  const map = new Map<string, BranchEmployeeSummary>();
+
+  for (const s of staff) {
+    if (s.role === 'client') continue;
+    if (s.status === 'inactive') continue;
+    if (s.primaryBranchId === branchId) {
+      map.set(s.uid, {
+        uid: s.uid,
+        empCode: s.empCode || '-',
+        name: s.name || 'Employee',
+        designation: s.designation || s.role.replace('_', ' '),
+        department: s.department || '-',
+        assignedDutyHours: s.assignedDutyHours || 8,
+      });
+    }
+  }
+
+  for (const u of usersList) {
+    if (u.role === 'client') continue;
+    if (u.status === 'inactive') continue;
+    const assigned =
+      u.primaryBranchId === branchId ||
+      (Array.isArray(u.branchIds) && u.branchIds.includes(branchId));
+    if (assigned) {
+      const existing = map.get(u.uid);
+      map.set(u.uid, {
+        uid: u.uid,
+        empCode: u.empCode || existing?.empCode || '-',
+        name: u.name || existing?.name || 'Employee',
+        designation: u.designation || existing?.designation || u.role.replace('_', ' '),
+        department: u.department || existing?.department || '-',
+        assignedDutyHours: u.assignedDutyHours || existing?.assignedDutyHours || 8,
+      });
+    }
+  }
+
+  for (const rec of attendance) {
+    if (rec.branchId !== branchId) continue;
+    if (fromDate && rec.dateStr < fromDate) continue;
+    if (toDate && rec.dateStr > toDate) continue;
+    if (!map.has(rec.uid)) {
+      map.set(rec.uid, {
+        uid: rec.uid,
+        empCode: rec.empCode || '-',
+        name: rec.empName || 'Employee',
+        designation: '-',
+        department: '-',
+        assignedDutyHours: rec.assignedDutyHours || 8,
+      });
+    }
+  }
+
+  return Array.from(map.values()).sort((a, b) =>
+    `${a.empCode} ${a.name}`.localeCompare(`${b.empCode} ${b.name}`)
+  );
+}
+
+function getAttendanceCodePdfColors(code: AttendanceStatusCode): {
+  fill: [number, number, number];
+  text: [number, number, number];
+} {
+  switch (code) {
+    case 'P':
+      return { fill: [220, 252, 231], text: [22, 101, 52] };
+    case 'A':
+      return { fill: [254, 226, 226], text: [153, 27, 27] };
+    case 'L':
+      return { fill: [254, 243, 199], text: [146, 64, 14] };
+    case 'H':
+      return { fill: [255, 237, 213], text: [154, 52, 18] };
+    case 'PH':
+      return { fill: [224, 231, 255], text: [55, 48, 163] };
+    default:
+      return { fill: [248, 250, 252], text: [148, 163, 184] };
+  }
+}
+
+export async function exportBranchAttendanceRegisterPdf(options: {
+  branch: Branch;
+  fromDate: string;
+  toDate: string;
+  employees: BranchEmployeeSummary[];
+  records: AttendanceRecord[];
+  companyName?: string;
+  email?: string;
+  phone?: string;
+  logoUrl?: string;
+}): Promise<void> {
+  const {
+    branch,
+    fromDate,
+    toDate,
+    employees,
+    records,
+    companyName = COMPANY_DEFAULT.name,
+    email = COMPANY_DEFAULT.email,
+    phone = COMPANY_DEFAULT.phone,
+    logoUrl,
+  } = options;
+
+  const dates = getDatesInRange(fromDate, toDate);
+  if (dates.length === 0) return;
+
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const logoAsset = await resolveCompanyLogoAsset(logoUrl);
+  const pdf = new jsPDF({ orientation: 'landscape' });
+
+  // Build fastest lookup: `${uid}|${dateStr}` -> best record for that day
+  const recordLookup = new Map<string, AttendanceRecord>();
+  for (const r of records) {
+    if (r.branchId !== branch.id) continue;
+    const key = `${r.uid}|${r.dateStr}`;
+    const prev = recordLookup.get(key);
+    if (!prev) {
+      recordLookup.set(key, r);
+      continue;
+    }
+    const prevScore = prev.status === 'absent' ? 0 : prev.checkOutTime ? 2 : 1;
+    const currScore = r.status === 'absent' ? 0 : r.checkOutTime ? 2 : 1;
+    if (currScore >= prevScore) {
+      recordLookup.set(key, r);
+    }
+  }
+
+  const holidayLegend =
+    'Codes:  P = Present   |   A = Absent   |   L = Late Coming   |   H = Half Day (per assigned duty hrs)   |   PH = Paid Holiday (26 Jan, 1 May, 15 Aug, 2 Oct)';
+
+  if (dates.length === 1) {
+    const dateStr = dates[0];
+    const holiday = getPaidHolidayForDate(dateStr);
+    addPdfHeader(
+      pdf,
+      'BRANCH DAILY ATTENDANCE REGISTER',
+      `${branch.name} (${branch.code})  |  Date: ${dateStr}${holiday ? `  |  PH: ${holiday.name}` : ''}`,
+      companyName,
+      email,
+      phone,
+      logoAsset
+    );
+
+    const resolvedRows = employees.map((emp) => {
+      const rec = recordLookup.get(`${emp.uid}|${dateStr}`) || null;
+      return {
+        emp,
+        res: resolveAttendanceCodeForDay({
+          dateStr,
+          record: rec,
+          assignedDutyHours: emp.assignedDutyHours,
+          todayStr,
+        }),
+      };
+    });
+
+    const pCount = resolvedRows.filter((x) => x.res.code === 'P').length;
+    const lCount = resolvedRows.filter((x) => x.res.code === 'L').length;
+    const hCount = resolvedRows.filter((x) => x.res.code === 'H').length;
+    const aCount = resolvedRows.filter((x) => x.res.code === 'A').length;
+    const phCount = resolvedRows.filter((x) => x.res.code === 'PH').length;
+
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(8.2);
+    pdf.setTextColor(30, 41, 59);
+    pdf.text(
+      `Assigned Staff: ${employees.length}   |   P: ${pCount}   |   L: ${lCount}   |   H: ${hCount}   |   A: ${aCount}   |   PH: ${phCount}${holiday ? `   |   Holiday: ${holiday.name}` : ''}`,
+      14,
+      34
+    );
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(7.2);
+    pdf.setTextColor(71, 85, 105);
+    pdf.text(holidayLegend, 14, 39);
+
+    autoTable(pdf, {
+      startY: 42,
+      head: [
+        [
+          '#',
+          'Emp ID',
+          'Employee Name',
+          'Designation',
+          'Duty Hrs',
+          'Punch In',
+          'Punch Out',
+          'Worked Hrs',
+          'Code',
+          'Status / Remarks',
+        ],
+      ],
+      body: resolvedRows.map(({ emp, res }, idx) => [
+        idx + 1,
+        emp.empCode,
+        emp.name,
+        emp.designation,
+        `${res.assignedDutyHours}h`,
+        res.record?.checkInTime || '-',
+        res.record?.checkOutTime || (res.record?.checkInTime && res.record.status !== 'absent' ? 'On Duty' : '-'),
+        res.record && typeof res.record.workedMinutes === 'number'
+          ? formatMinutesAsHm(res.record.workedMinutes)
+          : res.workedHours !== null
+          ? `${res.workedHours.toFixed(1)}h`
+          : '-',
+        res.code,
+        res.label,
+      ]),
+      styles: { fontSize: 7.8, cellPadding: 2.3, valign: 'middle' },
+      headStyles: { fillColor: [15, 23, 42] },
+      columnStyles: {
+        8: { halign: 'center', fontStyle: 'bold', cellWidth: 16 },
+      },
+      didParseCell: (data) => {
+        if (data.section === 'body' && data.column.index === 8) {
+          const code = String(data.cell.raw || '-') as AttendanceStatusCode;
+          const colors = getAttendanceCodePdfColors(code);
+          data.cell.styles.fillColor = colors.fill;
+          data.cell.styles.textColor = colors.text;
+        }
+      },
+    });
+
+    pdf.save(`attendance-${branch.code}-${dateStr}.pdf`);
+    return;
+  }
+
+  // Multi-day Muster Roll Matrix (chunked at max 31 days per landscape page)
+  const chunkSize = 31;
+  for (let startIdx = 0; startIdx < dates.length; startIdx += chunkSize) {
+    if (startIdx > 0) pdf.addPage('landscape');
+    const chunkDates = dates.slice(startIdx, startIdx + chunkSize);
+    const chunkFrom = chunkDates[0];
+    const chunkTo = chunkDates[chunkDates.length - 1];
+    const chunkHolidays = chunkDates
+      .map((d) => getPaidHolidayForDate(d))
+      .filter((h): h is PaidHoliday => h !== null);
+
+    addPdfHeader(
+      pdf,
+      'BRANCH ATTENDANCE MUSTER ROLL',
+      `${branch.name} (${branch.code})  |  ${chunkFrom} to ${chunkTo}  |  All Assigned Staff: ${employees.length}`,
+      companyName,
+      email,
+      phone,
+      logoAsset
+    );
+
+    pdf.setFont('helvetica', 'bold');
+    pdf.setFontSize(7.4);
+    pdf.setTextColor(51, 65, 85);
+    pdf.text(holidayLegend, 14, 34);
+
+    const headRow = [
+      'Emp ID',
+      'Employee Name',
+      'Hrs',
+      ...chunkDates.map((d) => d.slice(8, 10)),
+      'P',
+      'L',
+      'H',
+      'A',
+      'PH',
+      'Pay',
+    ];
+
+    const bodyRows = employees.map((emp) => {
+      let p = 0;
+      let l = 0;
+      let h = 0;
+      let a = 0;
+      let ph = 0;
+
+      const dayCells = chunkDates.map((d) => {
+        const rec = recordLookup.get(`${emp.uid}|${d}`) || null;
+        const res = resolveAttendanceCodeForDay({
+          dateStr: d,
+          record: rec,
+          assignedDutyHours: emp.assignedDutyHours,
+          todayStr,
+        });
+        if (res.code === 'P') p += 1;
+        else if (res.code === 'L') l += 1;
+        else if (res.code === 'H') h += 1;
+        else if (res.code === 'A') a += 1;
+        else if (res.code === 'PH') ph += 1;
+        return res.code;
+      });
+
+      const payableDays = p + l + ph + h * 0.5;
+      return [
+        emp.empCode,
+        emp.name,
+        `${emp.assignedDutyHours}`,
+        ...dayCells,
+        String(p),
+        String(l),
+        String(h),
+        String(a),
+        String(ph),
+        payableDays % 1 === 0 ? String(payableDays) : payableDays.toFixed(1),
+      ];
+    });
+
+    const firstDayColIdx = 3;
+    const lastDayColIdx = 3 + chunkDates.length - 1;
+
+    autoTable(pdf, {
+      startY: 38,
+      head: [headRow],
+      body: bodyRows,
+      styles: {
+        fontSize: chunkDates.length > 20 ? 5.8 : 7,
+        cellPadding: chunkDates.length > 20 ? 1.1 : 1.8,
+        halign: 'center',
+        valign: 'middle',
+        lineWidth: 0.1,
+        lineColor: [203, 213, 225],
+      },
+      headStyles: {
+        fillColor: [15, 23, 42],
+        textColor: [255, 255, 255],
+        fontSize: chunkDates.length > 20 ? 5.6 : 6.8,
+      },
+      columnStyles: {
+        0: { halign: 'left', cellWidth: chunkDates.length > 20 ? 16 : 20 },
+        1: { halign: 'left', cellWidth: chunkDates.length > 20 ? 28 : 40 },
+        2: { halign: 'center', cellWidth: 8 },
+      },
+      didParseCell: (data) => {
+        if (data.section === 'head' && data.column.index >= firstDayColIdx && data.column.index <= lastDayColIdx) {
+          const dStr = chunkDates[data.column.index - firstDayColIdx];
+          if (getPaidHolidayForDate(dStr)) {
+            data.cell.styles.fillColor = [67, 56, 202];
+          }
+        }
+        if (data.section === 'body' && data.column.index >= firstDayColIdx && data.column.index <= lastDayColIdx) {
+          const code = String(data.cell.raw || '-') as AttendanceStatusCode;
+          const colors = getAttendanceCodePdfColors(code);
+          data.cell.styles.fillColor = colors.fill;
+          data.cell.styles.textColor = colors.text;
+          data.cell.styles.fontStyle = 'bold';
+        }
+      },
+    });
+
+    const finalY =
+      (pdf as unknown as { lastAutoTable?: { finalY?: number } }).lastAutoTable
+        ?.finalY || 170;
+    if (chunkHolidays.length > 0 && finalY < 185) {
+      pdf.setFont('helvetica', 'bold');
+      pdf.setFontSize(7.5);
+      pdf.setTextColor(55, 48, 163);
+      pdf.text(
+        `Paid Holidays (PH) in period: ${chunkHolidays.map((h) => `${h.dateStr} (${h.name})`).join('  ·  ')}`,
+        14,
+        finalY + 7
+      );
+    }
+  }
+
+  pdf.save(`attendance-muster-${branch.code}-${fromDate}-to-${toDate}.pdf`);
 }
 
 export async function exportAttendancePdf(

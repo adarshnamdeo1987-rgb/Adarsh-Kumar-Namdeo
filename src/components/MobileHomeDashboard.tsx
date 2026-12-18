@@ -32,6 +32,7 @@ import {
   LogIn,
   Briefcase,
   FileDown,
+  CalendarDays,
 } from 'lucide-react';
 import {
   ActiveTab,
@@ -46,6 +47,7 @@ import {
   PatrolLog,
   ShiftSchedule,
   SiteVisit,
+  StaffDirectoryEntry,
   UserAccount,
 } from '../types/hrms';
 import {
@@ -53,7 +55,6 @@ import {
   buildEmployeeSmsDispatchUrl,
   buildEmployeeWhatsAppDispatchUrl,
   exportAllSiteVisitsPdf,
-  exportAttendancePdf,
   exportCrmLeadsPdf,
   exportGatePassReportPdf,
   exportNewEmployeeAppQrPdf,
@@ -71,10 +72,13 @@ import { CameraCaptureModal } from './CameraCaptureModal';
 import { AndroidApkInstallModal } from './PWABanner';
 import { OnboardedEmployeeDetailsModal } from './OnboardedEmployeeDetailsModal';
 import { ReportsExportModal } from './ReportsExportModal';
+import { AttendanceCalendarView } from './AttendanceCalendarView';
 
 export interface MobileHomeDashboardProps {
   currentUser: UserAccount;
   branches: Branch[];
+  staff?: StaffDirectoryEntry[];
+  usersList?: UserAccount[];
   attendance: AttendanceRecord[];
   shifts: ShiftSchedule[];
   patrols: PatrolLog[];
@@ -95,6 +99,7 @@ export interface MobileHomeDashboardProps {
   onRefreshStatus: () => Promise<void>;
   onSyncStatus: () => Promise<void>;
   onPunchOutActive: (rec: AttendanceRecord) => Promise<void>;
+  onPunchOutAndSignOut?: (rec: AttendanceRecord) => Promise<void>;
   onOpenAttendanceAction: (action: 'selfie' | 'qr' | 'remote') => void;
   onNavigate: (tab: ActiveTab) => void;
   onNavigateSubTab: (tab: ActiveTab, subTab: string) => void;
@@ -583,6 +588,8 @@ const IconReport = () => (
 export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
   currentUser,
   branches,
+  staff = [],
+  usersList = [],
   attendance,
   shifts,
   patrols,
@@ -599,6 +606,7 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
   onRefreshStatus,
   onSyncStatus,
   onPunchOutActive,
+  onPunchOutAndSignOut,
   onOpenAttendanceAction,
   onNavigate,
   onNavigateSubTab,
@@ -623,6 +631,7 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
   const [showApprovalsSheet, setShowApprovalsSheet] = useState(false);
   const [showReportsSheet, setShowReportsSheet] = useState(false);
   const [showFullReportsModal, setShowFullReportsModal] = useState(false);
+  const [showCalendarSheet, setShowCalendarSheet] = useState(false);
   const [showAppQrSheet, setShowAppQrSheet] = useState(false);
   const [showQrScanner, setShowQrScanner] = useState(false);
   const [appQrDataUrl, setAppQrDataUrl] = useState('');
@@ -635,6 +644,7 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
   const [selectedEmployeeForDetails, setSelectedEmployeeForDetails] =
     useState<OnboardingCandidate | null>(null);
   const [updatingPassId, setUpdatingPassId] = useState<string | null>(null);
+  const [punchingOut, setPunchingOut] = useState(false);
 
   const portalUrl = useMemo(
     () => resolveAppBaseUrl(appDownloadUrl),
@@ -922,7 +932,15 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
       {/* CARD 1: Daily Date Selector & Time In / Time Out / In-Hrs Card */}
       <section className="relative rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 shadow-[0_2px_12px_rgba(15,23,42,0.05)] p-4">
         <div className="flex items-center justify-between">
-          <div className="w-8" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={() => setShowCalendarSheet(true)}
+            aria-label="Open Daily Attendance Calendar"
+            title="View Daily Attendance Calendar (P, A, L, H, PH)"
+            className="min-h-[36px] min-w-[36px] flex items-center justify-center rounded-xl bg-blue-50 dark:bg-blue-950/60 text-blue-600 dark:text-blue-400 hover:bg-blue-100 dark:hover:bg-blue-900/60 active:scale-95 transition-transform"
+          >
+            <CalendarDays className="w-4 h-4" />
+          </button>
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -934,9 +952,9 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => setSelectedDate(todayStr)}
+              onClick={() => setShowCalendarSheet(true)}
               className="text-sm font-semibold text-slate-900 dark:text-white tracking-tight whitespace-nowrap px-1"
-              title="Tap to jump to Today"
+              title="Tap to open Monthly Attendance Calendar"
             >
               {formatDisplayDate(selectedDate)}
             </button>
@@ -950,7 +968,7 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
             </button>
           </div>
           <div
-            className="w-8 h-8 flex items-center justify-center text-slate-400 dark:text-slate-500"
+            className="w-9 h-9 flex items-center justify-center text-slate-400 dark:text-slate-500"
             title={`Assigned Shift: ${targetHours}h`}
           >
             <Hourglass className="w-4 h-4" />
@@ -1006,16 +1024,44 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
             {statusSubline}
           </p>
 
-          {activeOpenRecord && selectedDate === todayStr && !isClient && (
-            <div className="pt-2">
+          {activeOpenRecord && !isClient && (
+            <div className="pt-2 flex flex-wrap gap-2">
               <button
                 type="button"
-                onClick={() => onPunchOutActive(activeOpenRecord)}
-                className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 active:scale-[0.99] transition-all"
+                disabled={punchingOut}
+                onClick={async () => {
+                  setPunchingOut(true);
+                  try {
+                    await onPunchOutActive(activeOpenRecord);
+                  } finally {
+                    setPunchingOut(false);
+                  }
+                }}
+                className="flex-1 min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-red-600 px-3 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50 active:scale-[0.99] transition-all"
               >
                 <LogOut className="w-4 h-4" />
-                Punch Out Now ({activeOpenRecord.assignedDutyHours || targetHours}h Shift)
+                {punchingOut
+                  ? 'Punching Out...'
+                  : `Punch Out for Day (${activeOpenRecord.assignedDutyHours || targetHours}h)`}
               </button>
+              {onPunchOutAndSignOut && (
+                <button
+                  type="button"
+                  disabled={punchingOut}
+                  onClick={async () => {
+                    setPunchingOut(true);
+                    try {
+                      await onPunchOutAndSignOut(activeOpenRecord);
+                    } finally {
+                      setPunchingOut(false);
+                    }
+                  }}
+                  className="min-h-[42px] inline-flex items-center justify-center gap-1.5 rounded-xl bg-slate-900 dark:bg-slate-800 border border-slate-700 px-3 py-2 text-xs font-semibold text-white hover:bg-slate-800 disabled:opacity-50 active:scale-[0.99] transition-all whitespace-nowrap"
+                >
+                  <LogOut className="w-3.5 h-3.5 text-red-400" />
+                  Punch Out &amp; Log Out
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -1329,6 +1375,14 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
           </span>
         </div>
         <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={() => setShowCalendarSheet(true)}
+            className="min-h-[44px] flex items-center gap-2 rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/50 dark:bg-blue-950/30 px-3 py-2 text-xs font-semibold text-blue-700 dark:text-blue-300 hover:bg-blue-100/70 dark:hover:bg-blue-900/40"
+          >
+            <CalendarDays className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0" />
+            <span className="truncate">Daily Calendar</span>
+          </button>
           <button
             type="button"
             onClick={() => onNavigateSubTab('patrol_gate', 'gate')}
@@ -1876,22 +1930,14 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() =>
-                      exportAttendancePdf(
-                        attendance,
-                        branches,
-                        'All Dates',
-                        'All Branches',
-                        companyName,
-                        companyEmail,
-                        companyPhone,
-                        'All Punch Logs'
-                      )
-                    }
+                    onClick={() => {
+                      setShowReportsSheet(false);
+                      setShowFullReportsModal(true);
+                    }}
                     className="min-h-[36px] inline-flex items-center gap-1 rounded-lg bg-blue-600 px-3 text-[11px] font-semibold text-white shrink-0"
                   >
                     <Download className="w-3.5 h-3.5" />
-                    PDF
+                    Select &amp; PDF
                   </button>
                 </div>
               )}
@@ -2416,10 +2462,33 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
         />
       )}
 
+      {showCalendarSheet && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 backdrop-blur-sm sm:p-4">
+          <div className="w-full max-w-2xl">
+            <AttendanceCalendarView
+              currentUser={currentUser}
+              branches={branches}
+              staff={staff}
+              usersList={usersList}
+              attendance={attendance}
+              companyName={companyName}
+              companyEmail={companyEmail}
+              companyPhone={companyPhone}
+              companyLogoUrl={logoUrl}
+              initialDate={selectedDate}
+              isModal
+              onClose={() => setShowCalendarSheet(false)}
+            />
+          </div>
+        </div>
+      )}
+
       {showFullReportsModal && (
         <ReportsExportModal
           currentUser={currentUser}
           branches={branches}
+          staff={staff}
+          usersList={usersList}
           attendance={attendance}
           siteVisits={siteVisits}
           gatePasses={gatePasses}
@@ -2428,6 +2497,9 @@ export const MobileHomeDashboard: React.FC<MobileHomeDashboardProps> = ({
           companyName={companyName}
           companyEmail={companyEmail}
           companyPhone={companyPhone}
+          companyLogoUrl={logoUrl}
+          appDownloadUrl={appDownloadUrl}
+          apkDownloadUrl={apkDownloadUrl}
           onClose={() => setShowFullReportsModal(false)}
         />
       )}

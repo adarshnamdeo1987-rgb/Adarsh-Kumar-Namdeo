@@ -1,0 +1,14 @@
+{
+  "appId": "com.securiseservices.app",
+  "appName": "SECURISE SERVICES",
+  "webDir": "dist",
+  "server": {
+    "url": "https://ais-pre-7xztc7sqwymtag2vv42nfz-105939289336.asia-northeast1.run.app",
+    "cleartext": false,
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true
+  }
+}

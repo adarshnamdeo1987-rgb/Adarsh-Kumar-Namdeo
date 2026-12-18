@@ -46,10 +46,10 @@ export const AndroidApkInstallModal: React.FC<{
             />
             <div>
               <h3 className="text-base font-bold text-slate-900 dark:text-white">
-                {companyName} Android App & APK
+                {companyName} Android App &amp; APK
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Employee Mobile Login Installation
+                Unified Admin &amp; Employee Mobile App Installation
               </p>
             </div>
           </div>
@@ -68,10 +68,10 @@ export const AndroidApkInstallModal: React.FC<{
           <div className="rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/40 p-4 space-y-2.5">
             <div className="flex items-center gap-2 text-xs font-bold text-emerald-900 dark:text-emerald-200">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-              Direct Android APK Package Ready
+              Direct Android APK Package Ready (Admin &amp; Employee)
             </div>
             <p className="text-xs text-emerald-800 dark:text-emerald-300 leading-relaxed">
-              Tap below to download the Android <code>.apk</code> file for employee login, then open it on your Android phone to install.
+              Tap below to download the single Android <code>.apk</code> file for both <strong>Admin Panel</strong> and <strong>Employee Field</strong> logins, then open the file on your Android phone to install.
             </p>
             <a
               href={normalizedApkUrl}
@@ -88,12 +88,12 @@ export const AndroidApkInstallModal: React.FC<{
           <div className="rounded-xl border border-blue-200 dark:border-blue-900 bg-blue-50/70 dark:bg-blue-950/40 p-4 space-y-2.5">
             <div className="flex items-center gap-2 text-xs font-bold text-blue-900 dark:text-blue-200">
               <Smartphone className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-              Install on Android Today (No APK File Needed)
+              Install Mobile App Right Now (Admins &amp; Employees)
             </div>
             {isInstallable ? (
               <>
                 <p className="text-xs text-blue-800 dark:text-blue-300 leading-relaxed">
-                  Install <strong>{companyName}</strong> directly onto your Android phone home screen right now—works full-screen with GPS, camera, and employee login.
+                  Install <strong>{companyName}</strong> directly onto your Android phone home screen right now—one unified full-screen app supporting <strong>Admin Panel</strong>, GPS geofencing, live camera selfies, and <strong>Employee</strong> login.
                 </p>
                 <button
                   type="button"
@@ -109,37 +109,40 @@ export const AndroidApkInstallModal: React.FC<{
               </>
             ) : isIOS ? (
               <p className="text-xs text-blue-800 dark:text-blue-300 leading-relaxed">
-                Open this portal in <strong>Safari</strong>, tap the <strong>Share</strong> icon, and tap <strong>Add to Home Screen</strong> to install for employee login.
+                Open this portal in <strong>Safari</strong>, tap the <strong>Share</strong> icon, and tap <strong>Add to Home Screen</strong> to install for both Admin and Employee logins.
               </p>
             ) : (
               <ol className="text-xs text-blue-900 dark:text-blue-200 space-y-1.5 list-decimal list-inside leading-relaxed">
                 <li>
-                  Open the portal link below in <strong>Google Chrome</strong> on the employee&apos;s Android phone.
+                  Open the portal link below in <strong>Google Chrome</strong> on an Admin or Employee Android phone.
                 </li>
                 <li>
                   Tap the Chrome <strong>⋮ menu</strong> (top-right) and choose <strong>Install app</strong> or <strong>Add to Home screen</strong>.
                 </li>
                 <li>
-                  Open the <strong>SECURISE</strong> app icon from the phone home screen and log in with <strong>Employee Joining ID</strong> or <strong>Google SSO</strong>.
+                  Open the <strong>SECURISE</strong> app icon—sign in via <strong>Google SSO</strong>, <strong>Admin ID &amp; Password</strong>, or <strong>Employee Joining ID</strong>.
                 </li>
               </ol>
             )}
           </div>
         )}
 
-        {/* Option 2: How Admin adds a standalone .apk file URL */}
+        {/* Option 2: How Admin generates & hosts a standalone .apk file URL */}
         {!normalizedApkUrl && (
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-2.5">
             <p className="text-xs font-semibold text-slate-900 dark:text-white">
-              Want a standalone <code>.apk</code> file download instead?
+              Generate a Standalone <code>.apk</code> File (Free — 2 Ways)
             </p>
             <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
-              This web workspace cannot compile Android <code>.apk</code> binaries directly. To enable 1-click <code>.apk</code> downloads for employees:
+              This browser sandbox cannot compile Android binary <code>.apk</code> packages directly (no Android SDK/JDK here), so two free builders are wired for you:
             </p>
-            <ol className="text-[11px] text-slate-600 dark:text-slate-300 space-y-1 list-decimal list-inside">
-              <li>Copy your portal URL below and package a free Android APK at <strong>PWABuilder.com</strong>.</li>
-              <li>Upload the generated <code>.apk</code> file to GitHub Releases or Google Drive.</li>
-              <li>Paste that link in <strong>Admin Panel → Hosted Android APK File URL</strong>.</li>
+            <ol className="text-[11px] text-slate-600 dark:text-slate-300 space-y-1.5 list-decimal list-inside leading-relaxed">
+              <li>
+                <strong>Fastest (PWABuilder):</strong> Copy your portal URL below, open <strong>PWABuilder.com</strong> → Package for Stores → Android → download the free APK, upload it to GitHub Releases or Google Drive, and paste its URL in <strong>Admin Panel → Hosted Android APK File URL</strong>.
+              </li>
+              <li>
+                <strong>Auto-Build (GitHub Actions):</strong> Push this project to GitHub using the <strong>GitHub</strong> button and run the included <code>Build Android APK</code> workflow to generate <code>SECURISE-SERVICES.apk</code> automatically.
+              </li>
             </ol>
             <div className="flex flex-wrap gap-2 pt-1">
               <button
@@ -178,7 +181,7 @@ export const AndroidApkInstallModal: React.FC<{
           onClick={onClose}
           className="w-full min-h-[42px] rounded-xl border border-slate-300 dark:border-slate-700 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
         >
-          Continue to Employee Login
+          Continue to Login
         </button>
       </div>
     </div>
