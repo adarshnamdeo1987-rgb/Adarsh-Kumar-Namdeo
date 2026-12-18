@@ -1,0 +1,13 @@
+{
+  "available": false,
+  "appName": "SECURISE Security Guard Management",
+  "packageId": "com.securise.guardmanagement",
+  "fileName": "SecurityGuardManagement.apk",
+  "downloadPath": "/downloads/SecurityGuardManagement.apk",
+  "buildType": "debug",
+  "versionName": "1.0.0",
+  "versionCode": 1,
+  "sizeBytes": 0,
+  "sha256": "",
+  "builtAt": ""
+}

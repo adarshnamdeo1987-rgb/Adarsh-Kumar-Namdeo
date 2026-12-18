@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   CheckCircle2,
   Copy,
@@ -11,6 +11,9 @@ import {
 } from 'lucide-react';
 import {
   COMPANY_DEFAULT,
+  fetchLocalApkManifest,
+  formatApkFileSize,
+  LocalApkManifest,
   normalizeDirectApkUrl,
   resolveAppBaseUrl,
 } from '../utils/helpers';
@@ -31,7 +34,23 @@ export const AndroidApkInstallModal: React.FC<{
 }) => {
   const { isInstallable, isIOS, install } = usePWAInstall();
   const [copiedPortal, setCopiedPortal] = useState(false);
-  const normalizedApkUrl = normalizeDirectApkUrl(apkDownloadUrl);
+  const [localApk, setLocalApk] = useState<LocalApkManifest | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchLocalApkManifest().then((manifest) => {
+      if (active) setLocalApk(manifest);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const normalizedApkUrl = normalizeDirectApkUrl(
+    apkDownloadUrl || localApk?.downloadPath
+  );
+  const downloadFileName =
+    localApk && !apkDownloadUrl ? localApk.fileName : 'SECURISE-SERVICES.apk';
   const portalUrl = resolveAppBaseUrl(appDownloadUrl);
 
   return (
@@ -71,13 +90,22 @@ export const AndroidApkInstallModal: React.FC<{
               Direct Android APK Package Ready (Admin &amp; Employee)
             </div>
             <p className="text-xs text-emerald-800 dark:text-emerald-300 leading-relaxed">
-              Tap below to download the single Android <code>.apk</code> file for both <strong>Admin Panel</strong> and <strong>Employee Field</strong> logins, then open the file on your Android phone to install.
+              {localApk && !apkDownloadUrl ? (
+                <>
+                  Download <strong>{localApk.fileName}</strong> (v{localApk.versionName}
+                  {localApk.sizeBytes ? ` · ${formatApkFileSize(localApk.sizeBytes)}` : ''}) directly from this portal and open it on your Android phone to install.
+                </>
+              ) : (
+                <>
+                  Tap below to download the single Android <code>.apk</code> file for both <strong>Admin Panel</strong> and <strong>Employee Field</strong> logins, then open the file on your Android phone to install.
+                </>
+              )}
             </p>
             <a
               href={normalizedApkUrl}
-              target="_blank"
+              target={normalizedApkUrl.startsWith('/downloads/') ? undefined : '_blank'}
               rel="noopener noreferrer"
-              download="SECURISE-SERVICES.apk"
+              download={downloadFileName}
               className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-emerald-600 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700"
             >
               <Download className="w-4 h-4" />
@@ -131,17 +159,20 @@ export const AndroidApkInstallModal: React.FC<{
         {!normalizedApkUrl && (
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 p-4 space-y-2.5">
             <p className="text-xs font-semibold text-slate-900 dark:text-white">
-              Generate a Standalone <code>.apk</code> File (Free — 2 Ways)
+              Generate a Standalone <code>.apk</code> File (Free — 3 Ways)
             </p>
             <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
-              This browser sandbox cannot compile Android binary <code>.apk</code> packages directly (no Android SDK/JDK here), so two free builders are wired for you:
+              Once built, place the APK in <code>public/downloads/SecurityGuardManagement.apk</code> (or paste a hosted URL in <strong>Admin Panel</strong>) to unlock instant direct downloads:
             </p>
             <ol className="text-[11px] text-slate-600 dark:text-slate-300 space-y-1.5 list-decimal list-inside leading-relaxed">
               <li>
-                <strong>Fastest (PWABuilder):</strong> Copy your portal URL below, open <strong>PWABuilder.com</strong> → Package for Stores → Android → download the free APK, upload it to GitHub Releases or Google Drive, and paste its URL in <strong>Admin Panel → Hosted Android APK File URL</strong>.
+                <strong>Project CLI Setup:</strong> Run <code>npm run apk:build</code> to build <code>android-guard-app/</code>, copy the APK to <code>public/downloads/SecurityGuardManagement.apk</code>, and update <code>public/downloads/apk-manifest.json</code>.
               </li>
               <li>
-                <strong>Auto-Build (GitHub Actions):</strong> Push this project to GitHub using the <strong>GitHub</strong> button and run the included <code>Build Android APK</code> workflow to generate <code>SECURISE-SERVICES.apk</code> automatically.
+                <strong>Auto-Build (GitHub Actions):</strong> Run <code>Build Native Kotlin Guard APK</code> (<code>SecurityGuardManagement-debug.apk</code>) or <code>Build Android APK</code> (<code>SECURISE-SERVICES.apk</code>) and copy the release link into <strong>Admin Panel → Hosted Android APK File URL</strong>.
+              </li>
+              <li>
+                <strong>Fastest (PWABuilder):</strong> Copy your portal URL below, open <strong>PWABuilder.com</strong> → Package for Stores → Android → download and host the APK.
               </li>
             </ol>
             <div className="flex flex-wrap gap-2 pt-1">

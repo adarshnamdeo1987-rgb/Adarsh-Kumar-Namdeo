@@ -28,16 +28,30 @@ Complete **Kotlin + Jetpack Compose + Material 3** Android Studio project inside
 3. *(Optional for live Firebase sync)* Download `google-services.json` from Firebase Console (package `com.securise.guardmanagement`) and place it at `android-guard-app/app/google-services.json`. The app also runs offline with Room if you build before adding it.
 4. Run **Build → Build Bundle(s) / APK(s) → Build APK(s)**.
 
-## Automated APK Build (GitHub Actions)
-Push this repository to GitHub and run the **Build Native Kotlin Guard APK** workflow (`.github/workflows/build-native-guard-apk.yml`). It installs JDK 17, Android SDK, and Gradle 8.9, compiles `SecurityGuardManagement-debug.apk`, and uploads it as a downloadable artifact (and GitHub Release).
+## APK Download Setup (Serving Directly from the Project)
+The web portal is configured to serve compiled `.apk` files directly from `public/downloads/` with proper `application/vnd.android.package-archive` download headers (`public/_headers`) and service-worker bypass (`vite.config.ts`).
 
-## Command-Line Android SDK Setup (Linux)
-Run the included idempotent setup script from the repository root to install OpenJDK 17, Android SDK command-line tools, API 35 (`platforms;android-35`, `build-tools;35.0.0`, `platform-tools`), and Gradle 8.9:
+### Option 1: One-Command Build & Stage (Linux CLI)
+Run from the repository root:
 ```bash
-bash scripts/setup-android-sdk.sh
+npm run apk:build
 ```
-Then build with:
-```bash
-cd android-guard-app && ./gradlew assembleDebug
+This automatically:
+1. Installs OpenJDK 17, Android SDK (API 35), and Gradle 8.9 via `scripts/setup-android-sdk.sh` if not present.
+2. Compiles `android-guard-app` using `./gradlew assembleDebug` (set `BUILD_TYPE=release` for release builds).
+3. Copies the APK to `public/downloads/SecurityGuardManagement.apk`.
+4. Updates `public/downloads/apk-manifest.json` with version, file size, build timestamp, and SHA-256 checksum.
+
+Once `available` is `true` in `public/downloads/apk-manifest.json`, the **Export Menu** and **App Install Modal** automatically show a direct **Download APK** button pointing to `/downloads/SecurityGuardManagement.apk`.
+
+### Option 2: Automated APK Build & Release Link (GitHub Actions)
+Push this repository to GitHub and run the **Build Native Kotlin Guard APK** workflow (`.github/workflows/build-native-guard-apk.yml`). It compiles `SecurityGuardManagement-debug.apk`, generates its SHA-256 checksum, uploads it as a downloadable artifact, and publishes a GitHub Release with a direct download URL:
 ```
+https://github.com/<owner>/<repo>/releases/latest/download/SecurityGuardManagement-debug.apk
+```
+Paste that URL (or `/downloads/SecurityGuardManagement.apk` when staged locally) into **Admin Panel → Hosted Android APK File URL** to enable QR & WhatsApp APK dispatch.
+
+### Option 3: Android Studio Build & Manual Staging
+After building in Android Studio (**Build → Build Bundle(s) / APK(s) → Build APK(s)**), copy `app/build/outputs/apk/debug/app-debug.apk` to `public/downloads/SecurityGuardManagement.apk` and set `"available": true` in `public/downloads/apk-manifest.json`.
+
 

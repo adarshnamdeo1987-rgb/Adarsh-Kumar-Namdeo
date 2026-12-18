@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Briefcase,
   Calendar,
@@ -29,9 +29,12 @@ import {
   exportCsv,
   exportGatePassReportPdf,
   exportPatrolLogsPdf,
+  fetchLocalApkManifest,
+  formatApkFileSize,
   getBranchAssignedEmployees,
   getDatesInRange,
   getPaidHolidayForDate,
+  LocalApkManifest,
   resolveAttendanceCodeForDay,
   resolveDirectApkLink,
 } from '../utils/helpers';
@@ -124,9 +127,21 @@ export const ReportsExportModal: React.FC<ReportsExportModalProps> = ({
     !isClient || currentUser.permissions.includes('view_and_download');
 
   const [showApkModal, setShowApkModal] = useState(false);
+  const [localApk, setLocalApk] = useState<LocalApkManifest | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchLocalApkManifest().then((manifest) => {
+      if (active) setLocalApk(manifest);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const apkLinks = useMemo(
-    () => resolveDirectApkLink(apkDownloadUrl, appDownloadUrl),
-    [apkDownloadUrl, appDownloadUrl]
+    () => resolveDirectApkLink(apkDownloadUrl || localApk?.downloadPath, appDownloadUrl),
+    [apkDownloadUrl, localApk?.downloadPath, appDownloadUrl]
   );
 
   const [branchId, setBranchId] = useState('all');
@@ -964,17 +979,19 @@ export const ReportsExportModal: React.FC<ReportsExportModalProps> = ({
                     </div>
                     <p className="text-xs text-slate-600 dark:text-slate-400">
                       {apkLinks.isDirectBinaryUrl
-                        ? 'Download the hosted SECURISE-SERVICES.apk file directly for Admin and Employee Android phones.'
-                        : 'Install the mobile app immediately on Android/iOS or view the GitHub Actions / PWABuilder steps to generate SECURISE-SERVICES.apk.'}
+                        ? localApk && !apkDownloadUrl
+                          ? `Download ${localApk.fileName} (v${localApk.versionName}${localApk.sizeBytes ? ` · ${formatApkFileSize(localApk.sizeBytes)}` : ''}) directly from this portal.`
+                          : 'Download the hosted Android APK file directly for Admin and Employee Android phones.'
+                        : 'Install the mobile app immediately on Android/iOS or run npm run apk:build / GitHub Actions to generate SecurityGuardManagement.apk.'}
                     </p>
                   </div>
                   <div className="flex items-center gap-2 shrink-0">
                     {apkLinks.isDirectBinaryUrl ? (
                       <a
                         href={apkLinks.directFileUrl}
-                        target="_blank"
+                        target={apkLinks.directFileUrl.startsWith('/downloads/') ? undefined : '_blank'}
                         rel="noopener noreferrer"
-                        download="SECURISE-SERVICES.apk"
+                        download={localApk && !apkDownloadUrl ? localApk.fileName : 'SECURISE-SERVICES.apk'}
                         className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-emerald-700 whitespace-nowrap"
                       >
                         <Download className="w-3.5 h-3.5" />

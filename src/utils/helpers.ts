@@ -150,9 +150,64 @@ export function getApkDownloadLandingUrl(customBaseUrl?: string): string {
   return `${resolveAppBaseUrl(customBaseUrl)}/?apk=1`;
 }
 
+export interface LocalApkManifest {
+  available: boolean;
+  appName: string;
+  packageId: string;
+  fileName: string;
+  downloadPath: string;
+  buildType: string;
+  versionName: string;
+  versionCode: number;
+  sizeBytes: number;
+  sha256: string;
+  builtAt: string;
+}
+
+export function formatApkFileSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '';
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 1) return `${mb.toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+export async function fetchLocalApkManifest(): Promise<LocalApkManifest | null> {
+  if (typeof window === 'undefined' || typeof fetch !== 'function') return null;
+  try {
+    const res = await fetch(`/downloads/apk-manifest.json?t=${Date.now()}`, {
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as Partial<LocalApkManifest>;
+    if (!data || !data.available || !data.downloadPath) return null;
+    if (!/^\/downloads\/[A-Za-z0-9._-]+\.apk$/i.test(data.downloadPath)) {
+      return null;
+    }
+    return {
+      available: true,
+      appName: data.appName || 'SECURISE Security Guard Management',
+      packageId: data.packageId || 'com.securise.guardmanagement',
+      fileName: data.fileName || 'SecurityGuardManagement.apk',
+      downloadPath: data.downloadPath,
+      buildType: data.buildType || 'debug',
+      versionName: data.versionName || '1.0.0',
+      versionCode: Number(data.versionCode) || 1,
+      sizeBytes: Number(data.sizeBytes) || 0,
+      sha256: data.sha256 || '',
+      builtAt: data.builtAt || '',
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function normalizeDirectApkUrl(rawUrl?: string): string {
   const trimmed = (rawUrl || '').trim();
-  if (!trimmed || !/^https?:\/\//i.test(trimmed)) return '';
+  if (!trimmed) return '';
+  if (/^\/downloads\/[A-Za-z0-9._-]+\.apk$/i.test(trimmed)) {
+    return trimmed;
+  }
+  if (!/^https?:\/\//i.test(trimmed)) return '';
   try {
     const parsed = new URL(trimmed);
     if (parsed.hostname.includes('drive.google.com')) {

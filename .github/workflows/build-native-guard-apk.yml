@@ -43,15 +43,23 @@ jobs:
         env:
           MAPS_API_KEY: ${{ secrets.MAPS_API_KEY }}
         run: |
-          gradle assembleDebug --no-daemon --stacktrace
+          if [ -f gradlew ]; then
+            chmod +x gradlew
+            ./gradlew assembleDebug --no-daemon --stacktrace
+          else
+            gradle assembleDebug --no-daemon --stacktrace
+          fi
           cp app/build/outputs/apk/debug/app-debug.apk ../SecurityGuardManagement-debug.apk
+          sha256sum ../SecurityGuardManagement-debug.apk > ../SecurityGuardManagement-debug.apk.sha256
           ls -lh ../SecurityGuardManagement-debug.apk
 
       - name: Upload Native APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: SecurityGuardManagement-Native-APK
-          path: SecurityGuardManagement-debug.apk
+          path: |
+            SecurityGuardManagement-debug.apk
+            SecurityGuardManagement-debug.apk.sha256
           retention-days: 90
 
       - name: Publish GitHub Release with APK
@@ -60,7 +68,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="guard-apk-v${{ github.run_number }}"
-          gh release create "$TAG" SecurityGuardManagement-debug.apk \
+          SHA256="$(awk '{print $1}' SecurityGuardManagement-debug.apk.sha256)"
+          gh release create "$TAG" SecurityGuardManagement-debug.apk SecurityGuardManagement-debug.apk.sha256 \
             --title "SECURISE Guard Management Native APK ($TAG)" \
-            --notes "Native Kotlin + Jetpack Compose + Material 3 Android APK containing all 29 Security Guard Management modules." \
+            --notes "Native Kotlin + Jetpack Compose + Material 3 Android APK containing all 29 Security Guard Management modules.\n\n**SHA-256:** \`$SHA256\`" \
             --latest
+          echo "Direct APK Download URL: https://github.com/${{ github.repository }}/releases/latest/download/SecurityGuardManagement-debug.apk"
+
