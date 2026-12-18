@@ -23,12 +23,14 @@ import {
   Branch,
   GatePass,
   InventoryItem,
+  PatrolAlarmSchedule,
   PatrolCheckpointConfig,
   PatrolLog,
   UserAccount,
 } from '../types/hrms';
 import { GeofenceMap } from '../components/GeofenceMap';
 import { CameraCaptureModal } from '../components/CameraCaptureModal';
+import { NightPatrolAlarmCard } from '../components/NightPatrolAlarmCard';
 import {
   createRecordId,
   exportCsv,
@@ -269,6 +271,43 @@ export const PatrolAndGateModule: React.FC<PatrolAndGateModuleProps> = ({
     } finally {
       setSavingCheckpoints(false);
     }
+  };
+
+  const handleSavePatrolAlarmSchedule = async (schedule: PatrolAlarmSchedule) => {
+    if (!onSavePatrolCheckpoints || !activeBranch) return;
+    const schedulePatch = {
+      alarmEnabled: schedule.enabled,
+      patrolStartTime: schedule.startTime,
+      patrolEndTime: schedule.endTime,
+      alarmIntervalHours: schedule.intervalHours,
+    };
+
+    const hasBranchSpecific = patrolCheckpoints.some(
+      (cp) => cp.branchId === activeBranch.id
+    );
+
+    let next: PatrolCheckpointConfig[];
+    if (patrolCheckpoints.length === 0) {
+      next = [
+        {
+          id: createRecordId('cp'),
+          name: 'Main Perimeter Gate',
+          branchId: activeBranch.id,
+          qrCode: `PATROL:${activeBranch.code}:MAIN_PERIMETER_GATE`,
+          ...schedulePatch,
+        },
+      ];
+    } else if (hasBranchSpecific) {
+      next = patrolCheckpoints.map((cp) =>
+        cp.branchId === activeBranch.id ? { ...cp, ...schedulePatch } : cp
+      );
+    } else {
+      next = patrolCheckpoints.map((cp) =>
+        cp.branchId === 'all' ? { ...cp, ...schedulePatch } : cp
+      );
+    }
+
+    await onSavePatrolCheckpoints(next);
   };
 
   useEffect(() => {
@@ -709,6 +748,23 @@ export const PatrolAndGateModule: React.FC<PatrolAndGateModuleProps> = ({
                 </button>
               </div>
             </div>
+
+            {activeBranch && (
+              <NightPatrolAlarmCard
+                branchId={activeBranch.id}
+                branchName={activeBranch.name}
+                assignedCheckpoints={availableCheckpoints}
+                branchPatrols={branchPatrols}
+                canSaveBranchSchedule={canManageCheckpoints}
+                onSaveBranchSchedule={
+                  onSavePatrolCheckpoints ? handleSavePatrolAlarmSchedule : undefined
+                }
+                onScanCheckpoint={(cpName) => {
+                  setCheckpointName(cpName);
+                  setShowQrModal(true);
+                }}
+              />
+            )}
 
             {canManageCheckpoints && (
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">

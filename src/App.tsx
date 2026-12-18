@@ -251,6 +251,20 @@ function sanitizeSettings(
       name: String(cp.name || 'Checkpoint').trim().slice(0, 120) || 'Checkpoint',
       branchId: String(cp.branchId || 'all').trim().slice(0, 128) || 'all',
       qrCode: String(cp.qrCode || '').slice(0, 120),
+      ...(typeof cp.alarmEnabled === 'boolean'
+        ? { alarmEnabled: cp.alarmEnabled }
+        : {}),
+      ...(cp.patrolStartTime
+        ? { patrolStartTime: String(cp.patrolStartTime).slice(0, 5) }
+        : {}),
+      ...(cp.patrolEndTime
+        ? { patrolEndTime: String(cp.patrolEndTime).slice(0, 5) }
+        : {}),
+      ...(cp.alarmIntervalHours === 0 ||
+      cp.alarmIntervalHours === 1 ||
+      cp.alarmIntervalHours === 2
+        ? { alarmIntervalHours: cp.alarmIntervalHours }
+        : {}),
     }));
 
   const visitRaw = Array.isArray(raw.visitChecklistItems)
@@ -2724,6 +2738,20 @@ function MainApplication() {
       name: String(cp.name || 'Checkpoint').trim().slice(0, 120) || 'Checkpoint',
       branchId: String(cp.branchId || 'all').trim().slice(0, 128) || 'all',
       qrCode: String(cp.qrCode || '').slice(0, 120),
+      ...(typeof cp.alarmEnabled === 'boolean'
+        ? { alarmEnabled: cp.alarmEnabled }
+        : {}),
+      ...(cp.patrolStartTime
+        ? { patrolStartTime: String(cp.patrolStartTime).slice(0, 5) }
+        : {}),
+      ...(cp.patrolEndTime
+        ? { patrolEndTime: String(cp.patrolEndTime).slice(0, 5) }
+        : {}),
+      ...(cp.alarmIntervalHours === 0 ||
+      cp.alarmIntervalHours === 1 ||
+      cp.alarmIntervalHours === 2
+        ? { alarmIntervalHours: cp.alarmIntervalHours }
+        : {}),
     }));
     if (currentUser.role === 'admin') {
       await saveSettingsAsAdmin(

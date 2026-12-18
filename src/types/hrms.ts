@@ -92,11 +92,26 @@ export interface PayrollAppliedCompliance {
   amount: number;
 }
 
+export type PatrolAlarmInterval = 0 | 1 | 2;
+
+export interface PatrolAlarmSchedule {
+  enabled: boolean;
+  startTime: string; // HH:MM (24-hour)
+  endTime: string;   // HH:MM (24-hour, wraps overnight if <= startTime)
+  intervalHours: PatrolAlarmInterval; // 0 = start time only, 1 = every 1 hr, 2 = every 2 hrs
+  soundEnabled: boolean;
+  notifyEnabled: boolean;
+}
+
 export interface PatrolCheckpointConfig {
   id: string;
   name: string;
   branchId: string;
   qrCode?: string;
+  alarmEnabled?: boolean;
+  patrolStartTime?: string;
+  patrolEndTime?: string;
+  alarmIntervalHours?: PatrolAlarmInterval;
 }
 
 export interface SystemSettings {
